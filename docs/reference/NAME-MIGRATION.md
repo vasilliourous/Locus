@@ -111,7 +111,8 @@ resolves both, and one release carries the change.
 
 | Deprecated alias, still served | Where | Why it cannot be deleted yet | Retires when |
 |---|---|---|---|
-| `locus-linux-amd64`<br>`locus-windows-amd64.exe`<br>`locus-darwin-amd64`<br>`locus-darwin-arm64` | `server/scripts/fetch-release.py` (`LEGACY_PLATFORMS`); `server/scripts/publish-release.sh` (`WINDOWS_INSTALLER_LEGACY`); `.github/workflows/client.yml` (the DEPRECATED ALIAS staging steps) | Every build older than this release resolves these exact names. Deleting them makes a parked fleet unable to fetch the update that would move it, and the failure is `file not found` — no error on the client, no signal on the hub. | No build older than the first `chrysalis-*` release can still be offered an update. Then drop `LEGACY_PLATFORMS`, the legacy installer template, both CI staging steps, and these rows — together. `check-consistency.sh` §1c/§1e and `contract-snapshot.py` (`legacy_artifacts`) refuse a half-removal, which is the state that is actually dangerous. |
+| `locus-linux-amd64`<br>`locus-windows-amd64.exe`<br>`locus-darwin-amd64`<br>`locus-darwin-arm64` | `server/scripts/fetch-release.py` (`LEGACY_PLATFORMS`); `server/scripts/publish-release.sh` (`WINDOWS_INSTALLER_LEGACY`); `.github/workflows/client.yml` (the DEPRECATED ALIAS staging steps) | Every build older than this release resolves these exact names. Deleting them makes a parked fleet unable to fetch the update that would move it, and the failure is `file not found` — no error on the client, no signal on the hub. | No build older than the first `chrysalis-*` release can still be offered an update. Then drop `LEGACY_PLATFORMS`, the legacy installer template, both CI staging steps, and these rows — together. `check-consistency.sh` §1c (the macOS zip pair) and §1 (the Windows installer pair) plus
+`contract-snapshot.py` (`legacy_artifacts`) refuse a half-removal, which is the state that is actually dangerous. |
 | `installer-Locus_<v>_x64-setup.exe`<br>`installer-Locus_<v>_<arch>.zip` | `server/scripts/fetch-release.py` (`LEGACY_INSTALLER_NAME_TEMPLATE`, `LEGACY_MACOS_ZIP_TEMPLATE`); `server/console/src/views/Releases.vue` | The Windows installer and the macOS human download, under the pre-move `productName`. The installer name is derived from `productName`, so these are **filenames** — see below — and they follow it. | With the artefact rows above. The zip is a human download and is not in any update slot; §1c keeps it that way. |
 
 The `macos_*`-key / `darwin-*`-filename asymmetry inside these names is a
@@ -127,7 +128,7 @@ hardcoded `Locus.app` in the macOS packaging steps; each now reads `APP_NAME` fr
 lesson, not the patch: a value that derives a filename must be *read*, never
 restated.
 
-§1e of `check-consistency.sh` pins `productName` against the installer name the
+§1 of `check-consistency.sh` pins `productName` against the installer name the
 hub resolves, and asserts BOTH installer templates exist, so this cannot be
 "tidied" in isolation again.
 

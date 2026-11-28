@@ -103,7 +103,7 @@ LINK_TTL_SECONDS = int(os.environ.get("FETCH_LINK_TTL", "900"))  # 15 minutes
 # `manifest.json`. It was `Locus` until 2026-11-25; `LEGACY_INSTALLER_NAME_TEMPLATE`
 # below resolves the old spelling for any release built before the move.
 #
-# Paired by literal with `publish-release.sh` and `check-consistency.sh` §1e.
+# Paired by literal with `publish-release.sh` and `check-consistency.sh` §1.
 # See docs/reference/NAME-MIGRATION.md §3.1.
 INSTALLER_NAME_TEMPLATE = "installer-Chrysalis_%s_x64-setup.exe"
 
@@ -117,7 +117,7 @@ INSTALLER_NAME_TEMPLATE = "installer-Chrysalis_%s_x64-setup.exe"
 #
 # It retires with the `locus-*` artefact rows in NAME-MIGRATION.md §3.1: when no
 # build older than this release can still be offered an update. `check-consistency.sh`
-# §1e asserts BOTH templates exist, so the pair cannot be half-removed.
+# §1 asserts BOTH templates exist, so the pair cannot be half-removed.
 LEGACY_INSTALLER_NAME_TEMPLATE = "installer-Locus_%s_x64-setup.exe"
 
 

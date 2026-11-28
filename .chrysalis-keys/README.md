@@ -56,7 +56,7 @@ it rather than `base64 -d` by hand:
 
 - **Never `git add -f` anything here except this README.** `git ls-files
   .chrysalis-keys/` must print exactly `.chrysalis-keys/README.md`; `check-consistency.sh`
-  §5b fails the build if it prints anything else.
+  §5 (assertion b) fails the build if it prints anything else.
 - **Never treat the file here as the backup.** If you find yourself copying it
   somewhere "just in case", the thing to do instead is confirm
   `LOCUS_UPDATE_KEY_B64` in the bundle is current — that is the copy that
@@ -75,9 +75,9 @@ it rather than `base64 -d` by hand:
   compares key IDs. Fails loudly on a stale bundle entry or a rotated pubkey.
 - `server/scripts/release-gate.sh` step 5 — the same comparison for the on-disk
   file, and the gate that fails a release rather than signing with a wrong key.
-- `server/scripts/check-consistency.sh` §5b — asserts this README is the only
-  tracked file here, that it names the bundle, and that the extraction script
-  exists; §5c asserts the plaintext `.secrets.env` is never tracked.
+- `server/scripts/check-consistency.sh` §5 — assertion (b) asserts this README is the
+  only tracked file here, that it names the bundle, and that the extraction script
+  exists; assertion (c) asserts the plaintext `.secrets.env` is never tracked.
 
 The two published and bundled copies currently agree on key ID
 `4DA9B48F39251CEF`, shipped from `3.3.0`.

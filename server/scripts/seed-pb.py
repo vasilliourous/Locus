@@ -295,13 +295,13 @@ collections = [
         # filled that hole by inferring device state from `released_at`, which
         # answers a different question ("did the student press Sign out since the
         # last activation?"), and a signed-in client was therefore displayed as
-        # signed out. See docs/reference/AUTH-STATE.md and §41 of
+        # signed out. See docs/reference/AUTH-STATE.md and §58 of
         # check-consistency.sh, which fails when this write is removed.
         #
         # NULLABLE ON PURPOSE, and null MEANS UNKNOWN, NOT ABSENT. A code that has
         # never beaten since this column existed has no age, and rendering that as
         # "absent" would accuse a device of being gone on no evidence. The console
-        # must render null as "—" (never as a liveness state); §42 fails if it
+        # must render null as "—" (never as a liveness state); §58 fails if it
         # does not.
         #
         # Additive: no backfill, no migration of existing rows. A row that has

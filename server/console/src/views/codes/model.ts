@@ -219,7 +219,7 @@ export function isUrgent(row: CodeRow): boolean {
 // entitlement meaning.
 //
 // The vocabulary below is a CONTRACT with `server/pb_hooks/session_probe.pb.js`,
-// which emits the same five strings. `check-consistency.sh` §43 asserts they
+// which emits the same five strings. `check-consistency.sh` §58 asserts they
 // agree, because a string duplicated across languages with nothing enforcing
 // agreement is the incident class this repo has paid for four times
 // (docs/reference/CONTRACT.md).

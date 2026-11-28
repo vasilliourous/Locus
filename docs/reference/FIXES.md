@@ -1067,7 +1067,7 @@ on sign-out) would have created a worse defect than the one reported.
   [`docs/operate/SESSION.md`](../operate/SESSION.md) §2 with both error strings
   quoted, so the next person can search for the message they actually saw.
 
-- **Guards, each shown to fail.** `check-consistency.sh` §5d asserts `SESSION.md`
+- **Guards, each shown to fail.** `check-consistency.sh` §5, assertion (d), asserts `SESSION.md`
   names both commands, that it introduces `prebuild` *before* the `cargo` gate it
   unblocks (a reader follows the page in order), and that the `frontendDist` path
   the page describes is the one `tauri.conf.json` declares — re-read from the
