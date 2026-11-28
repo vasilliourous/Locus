@@ -137,11 +137,15 @@ Reachable (action) — every cell not listed as impossible:
 | **lapsed** | IMP | IMP | `codes.override` | `expire`+`release` | — | `codes.suspend` |
 | **stopped** | IMP | IMP | `codes.override` | `unsuspend`+`release` | `expire`+`unsuspend` | — |
 
-Impossible, with reason (18 cells): **→ unused** from any issued state —
-`first_seen_at` is the only record a card was sold, and erasing it makes a second
-sale invisible. **→ unclaimed** from any state — `released_at` is the device's own
-statement, which no override may write. **unused → in term / released** — there is
-no holder, and claiming one here would make the student's own activation fail.
+Impossible, with a reason — **12 of the 36 cells**, counted from the matrix output
+(`grep -c 'IMPOSSIBLE BY DESIGN'`):
+
+- **→ unused** from any issued state — `first_seen_at` is the only record a card
+  was sold, and erasing it makes a second sale invisible.
+- **→ unclaimed** from any state — `released_at` is the device's own statement,
+  which no override may write.
+- **unused → in term / released** — there is no holder, and claiming one here
+  would make the student's own activation fail.
 
 **No state has no exit.** `unused` → lapsed/stopped; every other state has at
 least two exits. **No undocumented transition**: the table above is the whole set
@@ -363,7 +367,7 @@ unchanged unless noted. New rows are R12–R19.
 | R11c | Resolved on the same screen | Reactivate/Mark in term | A | DONE |
 | **R12a** | Every state enumerated | six states | A: §4.1 | DONE |
 | **R12b** | Every transition + trigger + side effect | §4.2 (13 writers) | A: driven handlers + source | DONE |
-| **R12c** | No unreachable state / no state with no exit | 18 impossible cells named; every state ≥ 2 exits | A: §67 | DONE |
+| **R12c** | No unreachable state / no state with no exit | 12 impossible cells named; every state ≥ 2 exits | A: §67 | DONE |
 | **R12d** | Every side effect has a named owner | §4.2 "Triggered by" + "Read by" | A | DONE |
 | **R13a** | Who sets / reads / clears the flag | §4.2 + §70 | A: 25 assertions | DONE |
 | **R13b** | Does not alert forever | reactivate & mark-in-term clear it; probe stops | A: §70, observed failing | DONE |
