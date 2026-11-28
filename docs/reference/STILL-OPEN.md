@@ -3,9 +3,15 @@
 ```
 audience:    builder
 status:      live
-authoritative-for: what is unfinished, unverified, or deliberately deferred
+authoritative-for: the long-form history behind the open items indexed in operate/LOOSE-ENDS.md
 verified-against: docs/state.toml, docs/operate/CLAIMS.md
 ```
+
+> **The authoritative index of loose ends is [`operate/LOOSE-ENDS.md`](../operate/LOOSE-ENDS.md).**
+> This file is the narrative behind those rows: the history, the reasoning, and
+> what would close each item. If the two disagree about whether something is
+> open, the ledger wins; if this file explains *why* in a way a row cannot, this
+> file is the place. Add new items to the ledger with an ID, not here.
 
 What is not finished, and what a successor should know before picking
 it up. **Grouped by what is blocking, not by when it was found**, and each entry

@@ -1,0 +1,162 @@
+# Loose ends — the single authoritative ledger
+
+```
+audience:    builder
+status:      live
+authoritative-for: which loose ends exist, who owns each, and whether a decision is needed
+verified-against: docs/reference/STILL-OPEN.md, docs/business/redesign/implementation/05-not-yet-true.md,
+                  docs/business/redesign/10-open-questions.md,
+                  docs/business/redesign/implementation/07-console-operability-report.md,
+                  docs/operate/CLAIMS.md, and the guard suite (check-consistency.sh, 71 sections)
+```
+
+**This file replaces the scatter.** Prior open-items documents are now narratives
+behind rows here; each carries a banner pointing back. Add a new loose end HERE,
+as a row with an ID, or it does not exist. Close a row HERE, with its evidence
+tier, or it is still open.
+
+Status vocabulary (fixed):
+
+- **CLOSED-THIS-PASS** — fixed in the stage-3 pass; evidence tier named.
+- **CLOSED-PRIOR** — already closed before this pass; kept as an index entry so
+  nothing is dropped.
+- **OPEN-ASSIGNED** — work with a known owner and no decision needed.
+- **OPEN-OWNER-DECISION** — blocked on the owner; nothing else can move it.
+- **WONTFIX(reason)** — deliberately not doing it.
+
+Evidence tiers: **A** = provable in this checkout (tests, guards, measured
+numbers, a locally running stack); **B** = needs the owner's infrastructure (a
+deployed hub, a real installed client, a real in-use code).
+
+---
+
+## 1. Closed in this pass (stage 3, 2026-11-29)
+
+| ID | Loose end | Origin | Layer | Evidence tier | Status |
+|---|---|---|---|---|---|
+| LE-101 | The probe called a sold-then-un-pinned code `never-activated` while the console showed `released` — one concept, two meanings (R14). | `session_probe.pb.js` precedence; found this pass | hub runtime | A: `probe-hook-consistency.js` new case + observed failing against the old line | CLOSED-THIS-PASS |
+| LE-102 | Four `§43` citations named the wrong guard for the liveness/probe vocabulary; the guard is §58. | `model.ts:222`, `session_probe.pb.js` ×3, `admin_console.pb.js:757` (the last fixed in stage 2) | docs/code comments | A: `citation-consistency.js --verbose` | CLOSED-THIS-PASS |
+| LE-103 | Eleven unresolvable `§N` citations named sections that do not exist (`§1e` ×7, `§5b/§5c/§5d`), asserting guards that are not there. | `UPDATE-SYSTEM.md`, `NAME-MIGRATION.md` ×2, `state.toml`, `fetch-release.py` ×2, both key-dir READMEs, `FIXES.md` | docs | A: `check-consistency.sh` §69 (new), observed failing | CLOSED-THIS-PASS |
+| LE-104 | Nothing prevented a new `§N` citation from naming a section that does not exist. | C5/claim-integrity class | guards | A: `checks/69-*`, `citation-consistency.js` | CLOSED-THIS-PASS |
+| LE-105 | Nothing proved the override flag had a setter, reader and clearer in BOTH directions (alert-forever / lost alert). | R13 | guards | A: `checks/70-*`, `flag-lifecycle.js` (24 assertions), observed failing | CLOSED-THIS-PASS |
+| LE-106 | Nothing proved the hub, console and client agree on "days left" at the boundary. | R14/R16 | guards | A: `checks/71-*`, `expiry-consistency.js`, observed failing on ceil→floor | CLOSED-THIS-PASS |
+| LE-107 | The stand-in hub did not implement `codes.kick`, so the console's DEFAULT stop path was never exercised. | stage 2 harness gap | console harness | A: `mock-hub.mjs` + `requirements.mjs` | CLOSED-THIS-PASS |
+| LE-108 | Deploy parity had no repeatable, documented, measured procedure. | C1/R17 | deploy | A: `OPS.md` "deploy parity" + measured 2026-11-29 | CLOSED-THIS-PASS |
+| LE-109 | The console refreshed the inspector twice per action (6 requests where 4 suffice). | R9, found stage 2 | console | A: `responsiveness.mjs` before/after | CLOSED-PRIOR (stage 2) |
+| LE-110 | `CodeRow` and the `codes.list` row literal could disagree with nothing noticing (the `codes.bound` class). | R10/I8, found stage 2 | seam | A: `checks/68-*`, `console-row-consistency.js` | CLOSED-PRIOR (stage 2) |
+
+---
+
+## 2. Open — needs the owner's decision
+
+| ID | Loose end | Origin | Layer | Blocking? | Owner | Status | Decision needed |
+|---|---|---|---|---|---|---|---|
+| LE-201 | **S1 — can a client report a capability marker?** Without it the console cannot answer "does this build support the probe" (R3 acceptance fails); it is honestly blind. Revised form per stage 3: a **capability flag, not a version string** — a version forces a compatibility matrix §11 forbids, and the only fact needed is "probe supported". Additive, nullable; old clients read as unknown. Touches wire + persistence, so needs written approval. | R3; report 07 §7.1 | wire + schema | yes, for R3 | owner | OPEN-OWNER-DECISION | Approve or decline S1 (capability-flag form) |
+| LE-202 | **Q1 — where the client's support status lives.** Recommended: a fact tile beside "Last seen" (it is a property of the client, not of a probe run); the per-run "client side: not received" line stays inside the probe result. | stage 2 §8; stage 3 §14 | console | no | owner | OPEN-OWNER-DECISION | Confirm placement (or leave as-is) |
+| LE-203 | **Q2 — bulk operations.** Recommended split: bulk **term/expiry edit is acceptable** (edit it back, clients undisturbed); bulk **state change is not** (each affected client is evicted and needs re-provisioning; "reversible by overriding back" holds for one code, not twenty). Bulk is currently delete-only — the largest remaining friction for in-person work. | C6; stage 3 §14 | console | no | owner | OPEN-OWNER-DECISION | Approve / decline / adjust the split |
+| LE-204 | **Does the free tier get a term?** (Q1 of the redesign questions.) Affects whether a free code can lapse. | `10-open-questions.md` §10.1 Q1 | product | no | owner | OPEN-OWNER-DECISION | Answer |
+| LE-205 | **Default term at mint time** (Q2). | `10-open-questions.md` §10.1 Q2 | product | no | owner | OPEN-OWNER-DECISION | Answer |
+| LE-206 | **Is a manual renewal routine acceptable?** (Q3) — the hub holds no identity, so nothing can prompt a renewal. | `10-open-questions.md` §10.1 Q3 | product | no | owner | OPEN-OWNER-DECISION | Answer |
+| LE-207 | **Should a second code stack, or refuse?** (Q4) — one code per device today. | `10-open-questions.md` §10.1 Q4 | product | no | owner | OPEN-OWNER-DECISION | Answer |
+| LE-208 | **Rolling-tag release process** (Q5) — commit to it or not. | `10-open-questions.md` §10.1 Q5 | release | no | owner | OPEN-OWNER-DECISION | Answer |
+
+---
+
+## 3. Open — needs the owner's infrastructure (Tier B) or a deploy
+
+| ID | Loose end | Origin | Layer | Blocking? | Owner | Status | Decision needed |
+|---|---|---|---|---|---|---|---|
+| LE-301 | **Nothing is deployed.** The console changes (stages 2–3) and 2 hook changes are in the repo, not on the hub. Measured 2026-11-29: `admin_console` and `session_probe` DRIFT; served console `index-B1Z0Xm2J.js` vs a tree build of `index-CEvSpZHZ.js`. | C1; measured this pass | deploy | yes, for every operator-visible claim | operator | OPEN-ASSIGNED | Run `deploy.sh` (see §7) |
+| LE-302 | **The Tier B end-to-end observation has never run** — a released code stopping a real device through the deployed hub, landing on the stopped page, then restored. | C2 | end-to-end | yes, for R4's acceptance | operator | OPEN-ASSIGNED | Follow §7 after deploying |
+| LE-303 | **`codes.kick` has never run on the hub** — the console's default stop path. The mock now covers it; the live handler does not. | stage 3 | hub runtime | no | operator | OPEN-ASSIGNED | Stop a throwaway code, read the reason in the console |
+| LE-304 | **The activation code's durability** has never been exercised against a real machine (reinstall keeps access). | `STILL-OPEN.md` "activation code durability" | client | no | operator | OPEN-ASSIGNED | Reinstall test on a real device |
+| LE-305 | **No update has ever successfully been installed** — signature chain proven, installer handoff never observed. | `STILL-OPEN.md` "No update has ever …" | update | no | operator | OPEN-ASSIGNED | Publish `active=false`, flip, watch one Linux client |
+| LE-306 | **The student sign-out hook has never run on the hub.** | `STILL-OPEN.md` "student sign-out" | hub runtime | no | operator | OPEN-ASSIGNED | Activate + sign out a throwaway code, read `released_at` |
+| LE-307 | **The term/renewal/single-use rule has never met a database.** | `STILL-OPEN.md` "never met a database" | hub runtime | no | operator | OPEN-ASSIGNED | First activation then re-activation on a throwaway code |
+| LE-308 | **The activation tunnel has never run on a school network.** | `STILL-OPEN.md` "activation tunnel" | client | no | operator | OPEN-ASSIGNED | Run on a blocked network |
+| LE-309 | **macOS auto-update has the right shape, never run on a Mac.** | `STILL-OPEN.md` | client | no | operator | OPEN-ASSIGNED | Update on a Mac |
+| LE-310 | **The macOS Gatekeeper bypass is argued, never observed.** | `STILL-OPEN.md` | client | no | operator | OPEN-ASSIGNED | Download + open on a Mac |
+| LE-311 | **The stranded Windows cohort** — clients on the pre-rename release cannot receive the update (version in `STILL-OPEN.md`; one home per fact). | `STILL-OPEN.md` | client | no | operator | OPEN-ASSIGNED | Manual reinstall |
+| LE-312 | **The free tier's hub half is not deployed and no free code has been exercised.** | `STILL-OPEN.md` | hub runtime | no | operator | OPEN-ASSIGNED | Exercise a free code |
+| LE-313 | **The Budget third tier and the Free/Full merge are verified in the tree, never run on the hub.** | `STILL-OPEN.md` | hub | no | operator | OPEN-ASSIGNED | Exercise a tier |
+| LE-314 | **The key recovery path is documented but has never been run.** | `STILL-OPEN.md` | release | no | operator | OPEN-ASSIGNED | Round-trip the key on a throwaway host |
+| LE-315 | **Binding-key migration ordering** — the hook must ship with or before the client. | `STILL-OPEN.md` | wire | no | operator | OPEN-ASSIGNED | Follow the release order |
+| LE-316 | **The Windows update crash is instrumented, not proven fixed.** | `STILL-OPEN.md` | client | no | operator | OPEN-ASSIGNED | Field log |
+| LE-317 | **The Windows icon report is half proven.** | `STILL-OPEN.md` | client | no | operator | OPEN-ASSIGNED | Installer icon on Windows |
+
+---
+
+## 4. Open — assigned work, no decision needed
+
+| ID | Loose end | Origin | Layer | Blocking? | Owner | Status | Decision needed |
+|---|---|---|---|---|---|---|---|
+| LE-401 | **The contract lock records names, not shapes** — a field's meaning can change while its name stays; and the hub's response shape is not checked against the client's structs. Needs recorded hub responses + a Rust fixture test. | `STILL-OPEN.md` "contract lock" | contract | no | next pass | OPEN-ASSIGNED | none |
+| LE-402 | **The four geo database files are not mirrored**; `clash-verge-service-ipc` is unpinned and unhashed. | `STILL-OPEN.md` | build | no | next pass | OPEN-ASSIGNED | none |
+| LE-403 | **The inherited dead surface** was measured, not removed. | `STILL-OPEN.md` §121 | client | no | next pass | OPEN-ASSIGNED | none |
+| LE-404 | **The 2026-11-25 name move: three things did not travel** with it. | `STILL-OPEN.md` §153 | release | no | next pass | OPEN-ASSIGNED | none |
+| LE-405 | **Operator housekeeping:** delete `/root/data.db.pre-updateconfig-fix-*` and `/root/admin_console.pb.js.pre-guard-*` on the hub. | `STILL-OPEN.md` §1694 | host | no | operator | OPEN-ASSIGNED | none |
+| LE-406 | **Adjacent console surfaces** (Today, Renewals, Distribution, settings) are visited by `drive.mjs` but not traced control-by-control. | C4 | console | no | next pass | OPEN-ASSIGNED | none |
+| LE-407 | **`codes.expire` accepts any `expires_at` string** with no validation. The console always sends `<date>T00:00:00.000Z` or `''`; a script could store garbage, which the hub then treats as "no expiry" (safe default) but which is silently wrong. Found this pass, not fixed (no operator path reaches it). | stage 3, R14 audit | hub runtime | no | next pass | OPEN-ASSIGNED | none |
+| LE-408 | **`existence-oracle` hardening is by `first_seen_fingerprint` only.** A row with no fingerprint (pre-migration) answers the uniform 404 to everyone, so the probe is unusable for it. Known and deliberate; recorded so it is not re-diagnosed. | `session_probe.pb.js` header | hub runtime | no | — | WONTFIX(documented trade) | none |
+
+---
+
+## 5. Deliberately not doing (WONTFIX, with reason)
+
+| ID | Item | Reason |
+|---|---|---|
+| LE-501 | A compatibility matrix / version mapping for client builds. | §11 forbids; S1's capability flag is the minimal form, if approved. |
+| LE-502 | Bulk state change (eviction across a selection). | Each affected client is evicted and needs re-provisioning; "reversible by overriding back" does not hold at scale (LE-203). |
+| LE-503 | A new transport / push channel to make state changes land faster. | R4a forbids; the heartbeat path already delivers within one beat. |
+| LE-504 | A rules engine / plugin system / config layer for the state model. | §11; six states do not need machinery. |
+| LE-505 | Removing `reason`/`dry_run` from `codes.release`. | They are live for `codes.unbind` script callers and `dry_run` answers the consequence preview; the console sends neither. Removing them would break a caller for no operator gain. |
+| LE-506 | Restoring `activated_at` on "Undo release". | A freed claim is a real fact; if the code was re-redeemed, that claim must survive (`OVERRIDES.md`). The probe now names the resulting state truthfully (LE-101). |
+
+---
+
+## 6. Closed before this pass (index entries, so nothing is dropped)
+
+| ID | Item | Closed |
+|---|---|---|
+| LE-601 | macOS runner: both slices start and are publishable. | 2026-11-08 |
+| LE-602 | The free tier's counter had no writer. | 2026-11-23 |
+| LE-603 | Nothing in the UI could clear a selected theme. | prior |
+| LE-604 | The theme dropdown and `theme_mode` dropdown could disagree. | prior (by deletion) |
+| LE-605 | The publish guard called `atob`, which goja does not have. | prior |
+| LE-606 | Three documents described behaviour the code did not have. | 2026-11-01 |
+| LE-607 | CI now runs the tests, and has been watched doing so. | 2026-09-29 / watched |
+
+---
+
+## 7. What the owner must run (exact, ordered)
+
+1. **Deploy** (closes LE-301, and makes LE-101/LE-102/LE-103 real):
+   ```bash
+   cd /path/to/repo
+   bash server/scripts/deploy.sh --check     # expect exactly the 2 pending hooks
+   bash server/scripts/deploy.sh             # hooks + console + site + staging + verify
+   ```
+2. **Confirm parity after deploy** — `deploy.sh --check` must report every hook
+   `(unchanged)`, and `curl -s https://<hub>/admin/ | grep -oE 'index-[A-Za-z0-9_-]+\.js'`
+   must name the bundle your `vite build` just produced.
+3. **The Tier B observation** (closes LE-302, LE-303): a throwaway code activated
+   on a device → console **Release** → the device leaves its normal screen for the
+   stopped page within one beat → console **Run session probe** shows
+   "Override active" → **Mark in term** restores it. Then **Stop access…** with a
+   reason and confirm the student sees that sentence.
+4. **Decide** LE-201 (S1), LE-202 (Q1), LE-203 (Q2), and the four redesign
+   questions LE-204–207 if they are still live.
+
+---
+
+## 8. Where the narratives live
+
+Every prior open-items document now points here:
+
+| Document | What it still holds |
+|---|---|
+| [`../reference/STILL-OPEN.md`](../reference/STILL-OPEN.md) | the long-form history and reasoning behind LE-3xx / LE-4xx |
+| [`../business/redesign/implementation/05-not-yet-true.md`](../business/redesign/implementation/05-not-yet-true.md) | the deployment/end-to-end detail behind LE-301, LE-302, LE-307 |
+| [`../business/redesign/10-open-questions.md`](../business/redesign/10-open-questions.md) | the product questions LE-204–LE-208 |
+| [`../business/redesign/implementation/07-console-operability-report.md`](../business/redesign/implementation/07-console-operability-report.md) | the R1–R11 evidence and the §10 nominations |
+| [`CLAIMS.md`](CLAIMS.md) §5 | the dated world claims; A35 records the 2026-11-29 parity measurement |
