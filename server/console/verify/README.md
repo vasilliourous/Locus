@@ -38,9 +38,11 @@ node audit.mjs        # contrast (WCAG AA), touch targets, focus visibility
 node visual.mjs       # layout facts: overflow, clipping, rhythm, type sizes
 node requirements.mjs # R2–R6 + D1: probe result and last-run line, direct
                       # overrides, no no-op fields, Term/Expiry at top level,
-                      # History/Record demoted
+                      # History/Record demoted, client build honestly unknown
 node invariants.mjs   # I1–I5: reachability, state round-trips, no clipped
                       # strings, no inert controls, label truth
+node responsiveness.mjs # I6/R9: per-action ack and reflect times, request
+                      # counts, scroll retention, double-fire convergence
 ```
 
 `requirements.mjs` MUTATES the mock's fixture (a release, an in-term override, an
@@ -56,8 +58,9 @@ Screenshots land in `shots/`.
 | `workflows.mjs` | Does a renewal/save/release change what the screen shows, and does the unsaved-changes guard hold? |
 | `audit.mjs` | Is text readable (contrast) and is every control big enough to hit? |
 | `visual.mjs` | Does anything overflow, clip silently, or use unreadably small type? |
-| `requirements.mjs` | Does the probe run and report, does an override change the state the panel/list show, and are the deleted no-op controls really gone? |
+| `requirements.mjs` | Does the probe run and report, does an override change the state the panel/list show, are the deleted no-op controls really gone, and is the client's build reported as unknown rather than guessed? |
 | `invariants.mjs` | Is every property two actions away, does every state action move the badge, is anything clipped, and is every control's label true? |
+| `responsiveness.mjs` | How long does each action take to acknowledge and to reflect, how many requests does it cost, does it lose scroll, and does a double-click converge? |
 
 The full 36-cell state matrix is not a browser test: it is
 `server/scripts/state-matrix.js`, run by `check-consistency.sh` §67, because it

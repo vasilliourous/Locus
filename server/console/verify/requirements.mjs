@@ -219,12 +219,77 @@ async function open(code) {
   const after = (await ins.locator('.badge').first().innerText()).trim()
   check('R3: unclaimed → in term', after === 'in term', `${before} → ${after}`)
 
+  // The idempotency key OVERRIDES.md says no test pins. This is that test: the
+  // page's real click must carry `in-term-<code>-<base36 clock>`, so a retry is a
+  // replay and not a second audit row.
+  const overrideBody = sentActions.filter((a) => a.action === 'codes.override').pop() || {}
+  check(
+    'R4: Mark in term sends a per-click override_id',
+    typeof overrideBody.override_id === 'string' && /^in-term-RQ-.+-[0-9a-z]+$/.test(overrideBody.override_id),
+    String(overrideBody.override_id),
+  )
+
   // The LIST is a second reader of the same row; it must agree with the panel.
   await page.goto(`${BASE}/codes?q=FGHJ`, { waitUntil: 'networkidle' })
   await page.waitForTimeout(300)
   const targetRow = page.locator('table.codes-table tbody tr', { hasText: 'RQ-FGHJ-KMNP-QRST-6' }).first()
   const rowText = (await targetRow.count()) ? await targetRow.innerText() : '(row not found)'
   check('R3: the list (the hub view) agrees — the code now reads in term', /in term/i.test(rowText), rowText.replace(/\n/g, ' ').slice(0, 90))
+}
+
+// ── R3/I7: probe capability honesty — unknown, never "unsupported" ────────
+//
+// The client's build is nowhere in the system: `heartbeat.rs` sends code,
+// fingerprint and an empty token, and no hook stores a version. So the panel
+// must SAY that, and a probe run must show that the client's own half was not
+// received. "Unknown" and "unsupported" are different answers and only one of
+// them is true here.
+{
+  const ins = await open('RQ-ABCD-EFGH-JKMN-T')
+  const text = (await ins.innerText()).replace(/\s+/g, ' ')
+  check('R3: the panel states the client build is unknown', /Client build: unknown\./.test(text))
+  check(
+    'R3: unknown is explained, not left bare',
+    /Nothing records the version of the app on the student's machine/.test(text),
+    (text.match(/Client build: unknown\.[^.]*\./) || [''])[0].slice(0, 120),
+  )
+  check('R3: the panel never calls the client "unsupported"', !/unsupported/i.test(text))
+  check('R3: the panel never claims the client is supported', !/\bsupported\b/i.test(text))
+
+  await ins.getByRole('button', { name: 'Run session probe' }).click()
+  await page.waitForTimeout(500)
+  const ran = (await ins.innerText()).replace(/\s+/g, ' ')
+  check(
+    'R3: a probe run marks the client half as NOT received',
+    /client side: not received/.test(ran),
+    (ran.match(/client side: [^·]*/) || [''])[0],
+  )
+}
+
+// ── R5/R11: the one reason field that SURVIVED has a real effect ──────────
+//
+// R5 deleted the reason field from the OVERRIDE actions because it changed
+// nothing. Stop access keeps one, because `codes.kick` shows that sentence on
+// the student's screen — the test of "is this control inert" is effect, not
+// resemblance. It also exercises the route the Stop drawer opens BY DEFAULT,
+// which the stand-in hub did not implement until this pass.
+{
+  const ins = await open('RQ-DEFG-HJKM-NPQR-4') // lapsed and issued
+  const before = (await ins.locator('.badge').first().innerText()).trim()
+  await ins.getByRole('button', { name: 'Stop access…' }).click()
+  await page.waitForTimeout(300)
+  const confirm = page.locator('.drawer').getByRole('button', { name: 'Stop access', exact: true })
+  check('R5: Stop access refuses to fire without a reason', await confirm.isDisabled())
+  await page.locator('.drawer').getByRole('textbox').fill('Chargeback — access stopped')
+  await confirm.click()
+  await page.waitForTimeout(1000)
+  const stopped = (await ins.locator('.badge').first().innerText()).trim()
+  check('R5: the stop takes effect (badge reads stopped)', stopped === 'stopped', `${before} → ${stopped}`)
+
+  await ins.getByRole('button', { name: 'Reactivate' }).click()
+  await page.waitForTimeout(1000)
+  const after = (await ins.locator('.badge').first().innerText()).trim()
+  check('R11: a stopped code is reactivated on the same screen, no dead end', after !== 'stopped', `${stopped} → ${after}`)
 }
 
 check('R2/R3: no application errors were logged', consoleErrors.length === 0, consoleErrors.join(' | '))

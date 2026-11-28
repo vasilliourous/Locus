@@ -153,6 +153,7 @@ that the client keeps in a machine store —
 | [`business/redesign/implementation/04-operations.md`](business/redesign/implementation/04-operations.md) | design-record | Operations — the job, in order. |
 | [`business/redesign/implementation/05-not-yet-true.md`](business/redesign/implementation/05-not-yet-true.md) | design-record | **What is not yet true** — the largest unverified surface in the repo. |
 | [`business/redesign/implementation/06-verification.md`](business/redesign/implementation/06-verification.md) | design-record | Verification — the commands, and what each one proves. |
+| [`business/redesign/implementation/07-console-operability-report.md`](business/redesign/implementation/07-console-operability-report.md) | design-record | **Console operability audit** — R1–R11 / I1–I9, measured, with the seams and the one blocked acceptance test. |
 | [`business/redesign/archive/`](business/redesign/archive/) | retired | Device binding: the design that was **removed, not shipped**. Folder carries the status. |
 
 ## The client's own documents — `client/docs/`

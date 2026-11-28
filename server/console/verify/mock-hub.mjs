@@ -241,6 +241,13 @@ const server = http.createServer((req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ ok: true, ...obj }))
     }
+    // A refusal shaped like the hook's `bad(status, message)`. Without this the
+    // stand-in could only say "it worked", so a refusal the console must render
+    // (a missing reason on a kick-out) could not be exercised here at all.
+    const fail = (status, message) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ code: status, message }))
+    }
 
     // ── /api/session-probe — the read-only diagnostic the console now runs ──
     //
@@ -359,8 +366,41 @@ const server = http.createServer((req, res) => {
       case 'codes.suspend': {
         const c = codes.find((x) => x.code === String(body.code || '').toUpperCase())
         const want = body.action === 'codes.suspend'
-        if (c) c.suspended = want
+        if (c) {
+          c.suspended = want
+          // `status` is derived in the hook (suspended wins), so lifting a
+          // suspension must restore the derived value rather than leave
+          // 'suspended' behind — otherwise the list keeps a stopped facet count
+          // for a code the panel already shows as in term.
+          if (!want && c.status === 'suspended') {
+            c.status =
+              c.expires_at && new Date(c.expires_at).getTime() < now
+                ? 'expired'
+                : c.redeemed
+                  ? 'redeemed'
+                  : 'available'
+          }
+          if (!want) c.suspended_reason = ''
+        }
         return send({ code: body.code, suspended: want })
+      }
+      // The console's DEFAULT stop is `codes.kick` — suspend WITH a sentence the
+      // student reads — and this stand-in did not implement it, so the flow the
+      // Stop drawer opens by default was never exercised here. It answered
+      // "unknown action", the drawer closed, and the code stayed live: a harness
+      // gap that would have read as a UI bug. Mirrors the hook's refusal (a reason
+      // is required, ≤200 chars) as well as its effect.
+      case 'codes.kick': {
+        const c = codes.find((x) => x.code === String(body.code || '').toUpperCase())
+        if (!c) return fail(404, 'Code not found')
+        const reason = String(body.reason || '').trim()
+        if (!reason) return fail(400, 'a reason is required — the student is shown it')
+        if (reason.length > 200)
+          return fail(400, 'keep the reason under 200 characters; it is displayed in full')
+        c.suspended = true
+        c.suspended_reason = reason
+        if (c.status !== 'suspended') c.status = 'suspended'
+        return send({ code: c.code, suspended: true, reason })
       }
       case 'codes.update': {
         const c = codes.find((x) => x.code === String(body.code || '').toUpperCase())

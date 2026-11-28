@@ -214,6 +214,39 @@ one `code_overrides` row with `aspect: "in_term"` before its single save.
 It does not have an undo: the operator's correction is "the sign-out is void", and
 the student can sign out again. A repeated call is a truthful no-op.
 
+### `override_id`: one id per attempt, and nothing pins the console to it
+
+`codes.override` accepts an optional `override_id` so a retried click is a
+**replay, not a second audit row**. The console's `markInTerm()` builds one with
+`` `in-term-${r.code}-${Date.now().toString(36)}` ``. Read in the source as
+written, that is a *template literal* — it interpolates the code and the clock —
+so the console is CORRECT here, and the id varies per click as intended. The
+guard set still cannot see it (`state-matrix.js` drives `codes.override` with no
+id at all), so "the console sends a per-click id" is a claim about a string no
+test pins.
+
+**Why this is written down at all.** The value is the handler's
+`body.override_id`; the console is the only sender. `state-matrix.js` (§67) drives
+`codes.override` with no id at all, so nothing in the tree pins the console's
+format to anything — the same "agreement enforced by nothing" shape
+`check-consistency.sh` exists for. A guard that drives the real click would close
+it; it does not exist yet.
+
+**What the deployed handler does, read back live.** `codes.override` on a
+never-issued code answered `{"ok":true,"noop":true,"state":"in_term"}` on
+2026-11-28: a no-op, not a 400, the same truth a repeated release gets. The id is
+an *idempotency key*, not a precondition.
+
+**Not verified live.** The click was not driven against the live hub on 2026-11-28 (the
+deploy was observed read-only and no override was executed against a real code),
+so the console half began as a source reading (`Inspector.vue:386`). **Driven on
+2026-11-29 in a browser**, against the stand-in hub (`server/console/verify/`): a
+released code offers **Mark in term**, pressing it moves the badge to `in term`,
+and the request the page sends is `codes.override` with a fresh `override_id` per
+click — `requirements.mjs` and `invariants.mjs` both assert the badge moves. What
+that still does not prove is that the deployed handler accepts that exact payload;
+the handler response quoted above is the only live evidence, and it was a no-op.
+
 ## The probe sees the override
 
 `session_probe.pb.js` reports `override` (force state, id, eviction) and adds

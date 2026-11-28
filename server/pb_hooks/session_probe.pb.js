@@ -77,10 +77,13 @@
 // ── WIRE NAMES ARE FROZEN HERE ──────────────────────────────────────────────
 //
 // `reason_code` values, `entitlement` values and `liveness` values are contracts
-// with the console (`server/console/src/views/codes/model.ts`). Section 43 of
-// check-consistency.sh asserts the two vocabularies agree, because a string
-// duplicated across languages with nothing enforcing agreement is the incident
-// class this repository has paid for four times.
+// with the console (`server/console/src/views/codes/model.ts`) and the runbook.
+// Section 58 of check-consistency.sh is what holds them: `liveness-consistency.js`
+// asserts the `liveness` vocabulary and its lease are the same literal strings and
+// numbers in both languages, and `probe-hook-consistency.js` drives THIS handler
+// and asserts its `entitlement` precedence, uniform-404 and `reason_code` branches.
+// A string duplicated across languages with nothing enforcing agreement is the
+// incident class this repository has paid for four times.
 
 routerAdd("POST", "/api/session-probe", function (e) {
     // Helpers are defined INSIDE the callback on purpose: goja does not hoist
@@ -272,7 +275,8 @@ routerAdd("POST", "/api/session-probe", function (e) {
 
         // The SAME comparison activation.pb.js and admin_console.pb.js use, byte
         // for byte. Three copies of one rule is three things that can disagree;
-        // §43 asserts this one matches, and the console's copy does too.
+        // §58's probe-hook-consistency.js drives this chain, and the console's
+        // copy does too.
         var releasedPending = (actMs > 0 && relMs > 0 && relMs > actMs);
 
         // ── `never-activated` is NOT the word for a released code ──
@@ -353,8 +357,8 @@ routerAdd("POST", "/api/session-probe", function (e) {
         // fallthrough is now `unknown`, and `in_sync` is reachable only when both
         // sides were actually observed.
         //
-        // Every code here is a contract with model.ts and the runbook — see §43's
-        // sibling in probe-hook-consistency.js, which drives this chain.
+        // Every code here is a contract with model.ts and the runbook — see
+        // `probe-hook-consistency.js` (§58), which drives this chain.
         var reasonCode;
         var divergences = [];
 

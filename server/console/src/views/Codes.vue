@@ -388,19 +388,23 @@ async function toggleSuspend(row: CodeRow) {
 }
 
 /**
- * Reload the list (and the inspector's copy of its code) after any mutation.
+ * Reload the list (and the inspector's copy of its code) after a mutation the
+ * INSPECTOR did not perform itself.
  *
- * The inspector is not reloaded from here: it re-fetches its own code when the
- * URL changes, and it reloads itself after its own actions. Passing a `refresh`
- * signal would duplicate that. The list reload is what actually needs doing.
+ * The inspector is a SEPARATE reader: it fetches its own code rather than
+ * looking it up in `rows`, so a reload of the list does not refresh it. Every
+ * mutation that lands here (renew, stop, create, delete, bulk) must also tell the
+ * open panel to re-read, or it keeps showing the pre-action date — measured in a
+ * browser: a renewal moved the expiry to February while the panel still said
+ * December.
+ *
+ * The inspector's OWN actions do not come through here. They emit `changed`,
+ * which is wired to `reload` below, because the panel has already re-fetched
+ * itself; refreshing it a second time from the parent was the duplicate request
+ * pair R9 measured (six admin calls per click, two of them byte-identical).
  */
 async function refreshAll() {
   await load(query.value)
-  // The inspector is a SEPARATE reader: it fetches its own code rather than
-  // looking it up in `rows`, so a reload of the list does not refresh it. Every
-  // mutation that lands here (renew, stop, create) must also tell the open panel
-  // to re-read, or it keeps showing the pre-action date — measured in a browser:
-  // a renewal moved the expiry to February while the panel still said December.
   await inspector.value?.reload?.()
 }
 
@@ -732,7 +736,7 @@ function livenessTitle(row: CodeRow): string {
       :rows="rows"
       :tiers="tierOptions"
       @close="closeInspector"
-      @changed="refreshAll"
+      @changed="reload"
       @renew="(r) => (renewRow = r)"
       @stop="(r) => (stopRow = r)"
       @probed="(s) => (lastProbe = s)"

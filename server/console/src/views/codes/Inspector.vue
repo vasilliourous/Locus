@@ -64,6 +64,12 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'close'): void
+  /**
+   * A mutation landed. The panel refreshes ITSELF after emitting this, so the
+   * listener must reload the LIST only — asking it to reload the panel too was
+   * the duplicate request pair R9 measured. Drawer mutations use the parent's
+   * `refreshAll`, which does refresh both.
+   */
   (e: 'changed'): void
   (e: 'renew', row: CodeRow): void
   (e: 'stop', row: CodeRow): void
@@ -711,6 +717,18 @@ const planOptions = computed(() => {
           </button>
           <span v-if="probeRanAt" class="muted ins-probe-when">ran {{ shortDateTime(probeRanAt) }}</span>
         </div>
+        <!-- R3/I7: what we know about the DEVICE'S build BEFORE running.
+             Nothing in the system records it — the heartbeat carries no version
+             (`heartbeat.rs` sends code/fingerprint/token only) and the hub stores
+             none — so the honest answer is "unknown", and it must never read as
+             "unsupported" or "supported". Probe support is a property of the
+             installed build, so it is unknown for the same reason. -->
+        <p class="foot-note ins-probe-build">
+          <strong>Client build: unknown.</strong>
+          Nothing records the version of the app on the student's machine, so this panel cannot tell whether it
+          supports the probe. A run below tests the hub's view of this code and device; the client's own report is
+          not stored.
+        </p>
         <div v-if="probeError" class="msg err">
           <strong>The probe did not answer.</strong>
           <div>{{ probeError }}</div>
@@ -736,6 +754,7 @@ const planOptions = computed(() => {
             Checked in:
             {{ probeResult.hub_view.last_seen_at ? shortDateTime(probeResult.hub_view.last_seen_at) : 'never' }}
             · lease ends {{ probeResult.lease_expires_at ? shortDateTime(probeResult.lease_expires_at) : '—' }}
+            · client side: {{ probeResult.client_view ? 'reported' : 'not received' }}
             <template v-if="probeResult.divergence.length"> · flags: {{ probeResult.divergence.join(', ') }}</template>
           </p>
         </div>

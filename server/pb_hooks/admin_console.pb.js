@@ -754,8 +754,8 @@ routerAdd("POST", "/api/admin/console", function(e) {
                     // because a second implementation of the lease arithmetic
                     // is a second thing that can disagree with
                     // session_probe.pb.js. The console classifies it in ONE
-                    // place (`views/codes/model.ts: livenessOf`), and §43
-                    // asserts the vocabulary matches the hook's.
+                    // place (`views/codes/model.ts: livenessOf`), and §58 asserts
+                    // the vocabulary matches the hook's.
                     //
                     // EMPTY STRING, NOT A FABRICATED DATE. A code that has never
                     // beaten has no liveness, and the console renders that as

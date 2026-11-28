@@ -238,6 +238,48 @@ names, then restored):**
 
 ---
 
+## The stopped page exists, answers, and no artifact can carry it to a device yet
+
+**Added 2026-11-28.** Three things are each proven on their own and not yet joined,
+and the join is the whole of the claim "an operator's action puts the student on
+the stopped page".
+
+**1. The stopped page is reachable only by a suspension, not by an expiry.**
+`classify_response` maps `410` to `Refused` (`heartbeat.rs`), and a refusal that is
+not a suspension goes through `handle_refusal` → `store::clear_entitlement`. The
+code is deleted, so `store::is_suspended` is false and `gateScreen(true→false)`
+sends the device to the **activation screen** — not `SuspendedScreen`, whose
+`lapsedTitle`/`lapsedBody` branches are consequently unreachable in the client.
+The hub's `"Code expired"` sentence is never rendered. The device's behaviour is
+correct (the tunnel stops, the credential goes); what is wrong is the copy the
+student gets and the fact that the console calls the same code `lapsed`.
+The reachable route to the stopped page is a suspension-shaped message —
+`codes.suspend`/`codes.kick`, or a release of a code the device is using.
+
+**2. Nothing in the field today sends a stopped-page message in a form the
+deployed client acts on... beyond what 3.5.2 already carries.** The screen itself
+was proven on 2026-11-28 in a real browser (`client/.harness/verify-states.mjs`,
+green: the shipped gate chooses `suspended`, the hub's sentence renders, zero
+controls), and the classifier was pinned by
+`only_a_suspension_keeps_the_credential` (`cargo test`, green). **No live
+observation exists**: on 2026-11-28 the hooks and console were deployed and the
+hub state was read back, but no code was released, kicked, suspended or overridden
+against a device. That is a deliberate operator decision, not a gap in the tree.
+
+**3. And the build that carries the client half cannot reach a device.** The
+client-side changes that would matter here (the `de` copy, the lapsed-vs-suspended
+title decision) are in the tree at 3.5.2, which `/api/release` reports as
+`published:false`; `release-artifacts/manifest.json` still names 3.5.1. So even an
+observation made today would observe 3.5.2-or-older behaviour only if the machine
+is running a 3.5.2 build that was side-loaded. See `operate/CLAIMS.md` A34 and
+`operate/RELEASING.md` for the order.
+
+**Re-verify with:** (a) a build from this tree installed on a device whose code an
+operator can act on; (b) `codes.suspend` (or a release) on that code;
+(c) the device within one beat: tunnel down, `SuspendedScreen` showing the hub's
+sentence, no controls, and `session_probe` reporting the override. Steps (a)-(c)
+are the Tier B observation, unrun.
+
 ## `main`'s red `Build (linux)`: a harness race, fixed — one symptom still unproven
 
 **Added 2026-11-08 from the failing run; diagnosed and fixed 2026-11-09.** The

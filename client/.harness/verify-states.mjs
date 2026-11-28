@@ -18,7 +18,9 @@
  * It does NOT prove the gate chose this screen. That decision is `gateScreen`,
  * unit-tested in `src/hooks/use-entitlement.test.ts`, and the hub bytes that make
  * `suspended` true are pinned by
- * `src-tauri/tests/eviction_contract.rs`. This is the last link in that chain.
+ * `chrysalis::runtime::tests::the_release_eviction_the_hub_sends_reaches_the_suspension_path`
+ * in `src-tauri/src/chrysalis/runtime.rs`, which reads the sentences OUT of
+ * `server/pb_hooks/heartbeat.pb.js`. This is the last link in that chain.
  *
  *     pnpm exec vite --config harness.vite.config.mts --port 3100 &   # client/
  *     node .harness/verify-states.mjs

@@ -214,7 +214,22 @@ export interface ProbeResponse {
     last_seen_age_s: number | null
     first_seen_fingerprint: string
   }
-  client_view: Record<string, unknown> | null
+  /**
+   * The DEVICE's own half, present only when the caller sent a `client` block.
+   *
+   * The console's probe never sends one — it asks the hub about a code and a
+   * device id, not the device itself — so this is `null` for every run started
+   * from this UI. The hook returns the block verbatim (`session_probe.pb.js`
+   * `client_view`), and it is the only place a client's build version exists in
+   * the system; nothing persists it.
+   */
+  client_view: {
+    auth_state?: string
+    app_version?: string
+    platform?: string
+    recorded_refusal?: string | null
+    transport?: string | null
+  } | null
   lease_expires_at: string | null
   reason_code: string
   divergence: string[]

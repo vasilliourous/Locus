@@ -143,7 +143,7 @@
         "lapsedBody": "Dein Code ist abgelaufen, daher wurde die Verbindung getrennt. Eine Verlängerung bei demjenigen, der dir den Code verkauft hat, stellt den Zugang wieder her.",
         "suspendedBody": "Ein Betreiber hat diesen Code gesperrt, daher wurde die Verbindung getrennt. Dein Code ist weiterhin auf diesem Computer gespeichert.",
         "lapsedAction": "Wende dich zum Verlängern an die Person, die dir den Code verkauft hat.",
-        "suspendedAction": "Bitte sie, die Sperre aufzuheben. Du kannst dich wieder verbinden, ohne den Code erneut einzugeben oder die App neu zu starten."
+        "suspendedAction": "Bitte sie, die Sperre aufzuheben. Du kannst dich damit verbinden, sobald sie aufgehoben ist — du musst den Code nicht erneut eingeben und die App nicht neu starten."
       }
     }
   }
