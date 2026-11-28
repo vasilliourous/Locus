@@ -285,11 +285,22 @@ routerAdd("POST", "/api/session-probe", function (e) {
         // operator-released code as `never-activated` — a false statement about a
         // card that was sold and freed, and the console shows it verbatim next to
         // "released". The claim state has its own word: `released`.
+        //
+        // TWO SHAPES reach this, and only one carries `force_state`:
+        //   1. `codes.release` — clears the claim AND pins `force_state`, so the
+        //      branch below is reached from the stored predicate.
+        //   2. `codes.reactivate` (Undo release) — clears `force_state` but does
+        //      NOT restore `activated_at`, so a code that was SOLD reads here with
+        //      no claim and no pin. Without `first_seen_at` it answered
+        //      "never-activated", contradicting the console's own "released" for
+        //      the same row. `first_seen_at` is the only surviving record that the
+        //      card was sold, and it is exactly what the console uses.
+        var firstSeenAtRaw = String(record.get("first_seen_at") || "").trim();
         var entitlement;
         if (suspended) entitlement = "suspended";
         else if (expired) entitlement = "expired";
         else if (forceState === "released") entitlement = "released";
-        else if (!activatedAtRaw || actMs <= 0) entitlement = "never-activated";
+        else if (!activatedAtRaw || actMs <= 0) entitlement = firstSeenAtRaw ? "released" : "never-activated";
         else if (releasedPending) entitlement = "released-unclaimed";
         else entitlement = "active";
 

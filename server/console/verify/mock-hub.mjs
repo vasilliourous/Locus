@@ -277,8 +277,14 @@ const server = http.createServer((req, res) => {
           ? 'expired'
           : c.force_state === 'released'
             ? 'released'
+            // Mirrors session_probe.pb.js: a code that was SOLD and is now free
+            // (first_seen_at survives; activated_at does not) is `released`, not
+            // `never-activated`. The two shapes are a release (force_state pinned)
+            // and an undo-release (force_state cleared, claim not restored).
             : !c.activated_at
-              ? 'never-activated'
+              ? c.first_seen_at
+                ? 'released'
+                : 'never-activated'
               : releasedPending
                 ? 'released-unclaimed'
                 : 'active'

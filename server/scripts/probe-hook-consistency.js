@@ -20,7 +20,8 @@
 //   1. The uniform 404 really is uniform — unknown / suspended / expired /
 //      wrong-device are byte-identical, and none of them is distinguishable.
 //   2. The `entitlement` precedence is the documented one (suspended beats
-//      expired beats released-unclaimed beats never-activated).
+//      expired beats released-unclaimed beats never-activated; a sold-then-freed
+//      code reads `released` from EITHER its pin or its first_seen_at).
 //   3. The liveness bounds are the documented ones, at the boundary.
 //   4. `unknown` is returned for a null `last_seen_at`, never `absent`.
 //   5. The write-nothing rule: the handler never calls a save.
@@ -332,8 +333,8 @@ function req(over) {
 
 // ── 3. The entitlement precedence ──────────────────────────────────────────
 //
-// Documented order: suspended > expired > never-activated > released-unclaimed >
-// active. Every pair that can co-occur is checked, because precedence is the
+// Documented order: suspended > expired > released (by pin OR by first_seen_at)
+// > never-activated > released-unclaimed > active. Every pair that can co-occur is checked, because precedence is the
 // thing a later edit is most likely to reorder without noticing.
 {
   const table = [
@@ -344,6 +345,17 @@ function req(over) {
     // set. Without its own word this row answered `never-activated` — a false
     // statement about a card that was sold.
     ['released by an operator', { force_state: 'released', activated_at: null }, 'released'],
+    // The SECOND shape the same word must cover: `codes.reactivate` (Undo release)
+    // clears `force_state` and leaves `activated_at` null, so the code reaches here
+    // with no pin and no claim — only `first_seen_at` survives to say it was sold.
+    // Without it this row answered 'never-activated', while the console showed the
+    // same code as 'released'. Found 2026-11-29 as an R14 divergence; this case is
+    // the proof the fix holds.
+    [
+      'released, then un-pinned (first_seen_at only)',
+      { force_state: '', activated_at: null, first_seen_at: iso(5 * 24 * 60 * MIN) },
+      'released',
+    ],
     ['released-unclaimed', { released_at: iso(1 * MIN) }, 'released-unclaimed'],
     ['suspended beats everything', { suspended: true, released_at: iso(1 * MIN) }, 'suspended'],
     [
@@ -706,6 +718,44 @@ function req(over) {
     }
   }
   if (threw === 0) ok('the handler answers every fixture shape without throwing')
+}
+
+// ── 8. Idempotent and overlap-safe (R15) ──────────────────────────────────
+//
+// The probe is a button an operator may press five times while on the phone. It
+// must answer the SAME thing every time, and two overlapping runs must not
+// produce a third answer or a partial write. `server_time` is the one field
+// allowed to differ; everything else is a fact about the row.
+{
+  const norm = (b) => {
+    const { server_time, ...rest } = b || {}
+    return JSON.stringify(rest)
+  }
+  const a1 = runProbe({ fields: baseFields() }, req())
+  const a2 = runProbe({ fields: baseFields() }, req())
+  const a3 = runProbe({ fields: baseFields() }, req())
+  const same = norm(a1.body) === norm(a2.body) && norm(a1.body) === norm(a3.body)
+  if (same && a1.saved === 0 && a2.saved === 0 && a3.saved === 0) {
+    ok('three runs on the same row answer identically and write nothing (idempotent)')
+  } else {
+    bad('repeated probe runs disagreed, or one of them wrote — a hand-run probe is not safe to press twice')
+  }
+
+  // A "duplicate alert" would be the same finding counted twice in one run. The
+  // divergence list is a set-like array; a repeated entry is the defect.
+  const div = a1.body && Array.isArray(a1.body.divergence) ? a1.body.divergence : []
+  const dupes = div.filter((d, k) => div.indexOf(d) !== k)
+  if (dupes.length === 0) ok('one run cannot report the same divergence twice')
+  else bad(`a single run reports a duplicate divergence: ${dupes.join(', ')}`)
+
+  // NO UNBOUNDED WORK: the handler must never scan the collection. A whole-table
+  // query here would make one operator click O(n) against a rate-limited route.
+  const probeBody = src
+  if (!/findRecordsByExpr|findAllRecords|newQuery\(/.test(probeBody)) {
+    ok('the probe performs no collection-wide query (one row lookup, bounded work)')
+  } else {
+    bad('the probe issues a collection-wide query — one click would scan every code')
+  }
 }
 
 // ── Verdict ────────────────────────────────────────────────────────────────
