@@ -79,9 +79,24 @@ routerAdd("POST", "/api/release-entitlement", function (e) {
     // `released_at` is NOT routed through it: it is the claim that frees the code,
     // and a hub without that column must be visible as a problem rather than
     // quietly recording a sign-out that changes nothing.
+    // PocketBase 0.22 exposes the field list as `collection.schema`, with
+    // `getFieldByName`. (0.23 renamed it to `collection.fields` / `getByName`.)
+    // Reading only one name yields `undefined` on the other, the call THROWS, the
+    // catch below returns false, and the helper writes NOTHING --- silently. That
+    // was true on the deployed 0.22.21 hub until 2026-11-29: `codes.release`
+    // recorded its audit row and cleared `activated_at`, but `force_state`,
+    // `evict_requested_at` and `override_id` were never written, so no device was
+    // ever evicted and the probe never saw an override. Ask BOTH shapes, so the
+    // next version bump cannot silently re-break every field this helper writes.
     function setIfPresent(record, name, value) {
         try {
-            if (record.collection().fields.getByName(name)) {
+            var coll = record.collection();
+            var holder = coll && (coll.schema || coll.fields);
+            if (!holder) return false;
+            var field = typeof holder.getFieldByName === "function"
+                ? holder.getFieldByName(name)
+                : (typeof holder.getByName === "function" ? holder.getByName(name) : null);
+            if (field) {
                 record.set(name, value);
                 return true;
             }

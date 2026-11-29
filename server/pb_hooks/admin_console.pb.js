@@ -222,9 +222,24 @@ routerAdd("POST", "/api/admin/console", function(e) {
     // `suspended` itself does NOT go through this: it decides whether a device is
     // cut off, it exists on every deployed hub, and if it were ever missing that
     // should be loud.
+    // PocketBase 0.22 exposes the field list as `collection.schema`, with
+    // `getFieldByName`. (0.23 renamed it to `collection.fields` / `getByName`.)
+    // Reading only one name yields `undefined` on the other, the call THROWS, the
+    // catch below returns false, and the helper writes NOTHING --- silently. That
+    // was true on the deployed 0.22.21 hub until 2026-11-29: `codes.release`
+    // recorded its audit row and cleared `activated_at`, but `force_state`,
+    // `evict_requested_at` and `override_id` were never written, so no device was
+    // ever evicted and the probe never saw an override. Ask BOTH shapes, so the
+    // next version bump cannot silently re-break every field this helper writes.
     function setIfPresent(record, name, value) {
         try {
-            if (record.collection().fields.getByName(name)) {
+            var coll = record.collection();
+            var holder = coll && (coll.schema || coll.fields);
+            if (!holder) return false;
+            var field = typeof holder.getFieldByName === "function"
+                ? holder.getFieldByName(name)
+                : (typeof holder.getByName === "function" ? holder.getByName(name) : null);
+            if (field) {
                 record.set(name, value);
                 return true;
             }
@@ -1074,7 +1089,16 @@ routerAdd("POST", "/api/admin/console", function(e) {
             $app.dao().saveRecord(recS);
             logEvent(target, wantSuspend ? "suspended" : "unsuspended",
                      String(body.reason || ""), "");
-            var replyS = ok({code: target, suspended: wantSuspend});
+            // BUILD THE PAYLOAD, THEN SERIALISE IT ONCE.
+            //
+            // `ok()` returns the ALREADY-SERIALISED response (`e.json(200, …)`), so
+            // assigning a field to its return value writes after the body has gone
+            // out and makes PocketBase serialise the mutated response a second
+            // time — appending `{"message":"Cannot convert undefined or null to
+            // object"}` to a 200. The console's JSON.parse then fails and shows an
+            // error for an action that SUCCEEDED. Found live 2026-11-29 on the
+            // release path; the same shape was here.
+            var payloadS = {code: target, suspended: wantSuspend};
             // ── Unsuspend does NOT clear an override, and must say so ──
             //
             // `suspended` and the override are independent: a code can be
@@ -1086,10 +1110,10 @@ routerAdd("POST", "/api/admin/console", function(e) {
             // of clearing, because silently clearing would undo a release nobody
             // asked to undo.
             if (!wantSuspend && String(recS.get("evict_requested_at") || "")) {
-                replyS.warning = "This code is still released by override, so the device "
+                payloadS.warning = "This code is still released by override, so the device "
                     + "will be refused again at its next check-in. Use codes.reactivate to undo the release.";
             }
-            return replyS;
+            return ok(payloadS);
         }
 
         // ─────────────────────────────────────────────────────────────
@@ -1391,7 +1415,11 @@ routerAdd("POST", "/api/admin/console", function(e) {
 
             logEvent(targetU, willEvict ? "released+evicted" : "released", auditReason, prevAt.substring(0, 16));
 
-            var reply = ok({
+            // Built first, serialised ONCE via `ok()` at the end — see the note on
+            // `payloadS` above for why mutating `ok()`'s return value breaks the
+            // body whenever `willEvict` is true (which is every release of a live
+            // device, i.e. the exact case the feature exists for).
+            var payload = {
                 code: targetU,
                 // The key is KEPT for the console, which has rendered it since
                 // before this change; it carries the redemption time because no
@@ -1402,12 +1430,12 @@ routerAdd("POST", "/api/admin/console", function(e) {
                 outcome: willEvict ? "applied_with_eviction" : "applied",
                 override_id: ovId,
                 consequences: consequences
-            });
+            };
             if (willEvict) {
-                reply.note = "The device is cut off at its next heartbeat (within about five "
+                payload.note = "The device is cut off at its next heartbeat (within about five "
                     + "minutes while connected). Use codes.reactivate to undo this.";
             }
-            return reply;
+            return ok(payload);
         }
 
         // ─────────────────────────────────────────────────────────────
