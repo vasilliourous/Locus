@@ -1,7 +1,7 @@
 {
   "code": 200,
   "device_fingerprint": "FIXTURE0DEVICE",
-  "expires_at": "2026-12-29 00:21:01.140Z",
+  "expires_at": "2026-12-29 09:09:58.937Z",
   "message": "Activation successful",
   "server_config": {
     "method": "2022-blake3-aes-256-gcm",

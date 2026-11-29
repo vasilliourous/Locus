@@ -1181,6 +1181,55 @@ mod tests {
         );
     }
 
+    /// S1, the REQUEST half: the capability flag must actually be on the wire.
+    ///
+    /// The response fixtures cannot prove this — the flag travels only in the
+    /// request — so a build could ship with the field declared and never
+    /// serialised, and every client would read `unknown` forever while the tests
+    /// stayed green. That is the "declared but not sent" shape this project has
+    /// paid for (`uot_port`, `download_*`), so it gets an assertion of its own.
+    #[test]
+    fn the_heartbeat_request_carries_the_probe_capability_flag() {
+        use crate::chrysalis::contract::HeartbeatRequest;
+
+        let body = HeartbeatRequest {
+            code: "RQ-ABCD-EFGH-JKMN-T",
+            fingerprint: "devicefingerprint",
+            token: "",
+            probe_capable: true,
+        };
+        let wire = serde_json::to_value(&body).expect("the request must serialise");
+
+        assert_eq!(
+            wire.get("probe_capable").and_then(|v| v.as_bool()),
+            Some(true),
+            "a build that can probe MUST say so on the wire; got {wire}"
+        );
+        // ...AND THE CALL SITE MUST USE IT. A declared field that `beat()` fills
+        // with a default is the "declared but not sent" defect exactly: the wire
+        // assertion above passes on a hand-built struct, so without this the test
+        // would stay green while every real heartbeat omitted the flag.
+        let beat_src = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/chrysalis/heartbeat.rs"),
+        )
+        .expect("heartbeat.rs must be readable from src-tauri");
+        assert!(
+            beat_src.contains("probe_capable: true"),
+            "beat() must send probe_capable: true — a build that can probe must say so, or every client reads unknown forever"
+        );
+
+        // The frozen names must survive the addition unchanged.
+        assert_eq!(wire.get("code").and_then(|v| v.as_str()), Some("RQ-ABCD-EFGH-JKMN-T"));
+        assert_eq!(
+            wire.get("fingerprint").and_then(|v| v.as_str()),
+            Some("devicefingerprint")
+        );
+        assert!(
+            wire.get("token").is_some(),
+            "token is a frozen field, emitted empty rather than omitted"
+        );
+    }
+
     #[test]
     fn the_release_eviction_the_hub_sends_reaches_the_suspension_path() {
         let hook = std::fs::read_to_string(
