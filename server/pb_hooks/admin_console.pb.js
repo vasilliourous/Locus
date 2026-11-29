@@ -1870,7 +1870,32 @@ routerAdd("POST", "/api/admin/console", function(e) {
             var recE = null;
             try { recE = $app.dao().findFirstRecordByData("codes", "code", targetE); } catch (nf4) { recE = null; }
             if (!recE) return bad(404, "Code not found");
+            // ── The date is VALIDATED, not stored on trust ──
+            //
+            // This accepted any non-empty string. The console only ever sends
+            // `<date>T00:00:00.000Z` or "", so no operator path reached the gap —
+            // but a script could store "next tuesday" or a truncated string, and
+            // the value is read by THREE layers that would each read it
+            // differently: the heartbeat treats an unparseable date as "no
+            // expiry" (the safe default, so a student is never locked out on a
+            // garbled value), `codes.list` reports `days_remaining: null`, and the
+            // client's `expiry::parse` returns `Unknown`. The result is a code
+            // whose expiry silently does not exist while the console shows a date
+            // the operator typed. Refusing the write keeps one meaning per concept
+            // (R14) instead of storing a value the whole chain has to second-guess.
+            //
+            // Empty stays legal: "" is the documented "never expires".
             var when = String(body.expires_at || "").trim();
+            if (when) {
+                var parsedWhen = parsePBDate(when);
+                if (isNaN(parsedWhen) || parsedWhen <= 0) {
+                    return bad(400, "expires_at must be a parseable date (or empty for never)");
+                }
+                // Re-emit the canonical PocketBase form, so the stored value is
+                // the same shape activation and renew write — one dialect, not
+                // whatever the caller happened to send.
+                when = new Date(parsedWhen).toISOString();
+            }
             recE.set("expires_at", when ? when : null);
             $app.dao().saveRecord(recE);
             logEvent(targetE, "expiry-changed", when || "(cleared)", "");

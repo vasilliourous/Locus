@@ -229,6 +229,37 @@ function world(seedRow) {
   else bad('codes.list(window: 4000) was accepted')
 }
 
+// ── codes.expire: a date is validated, "" means never (LE-407) ──────────────
+{
+  const seed = { code: 'RQ-ABCD-EFGH-JKMN-T', expires_at: null }
+  const bad1 = world(seed).run('codes.expire', { code: 'RQ-ABCD-EFGH-JKMN-T', expires_at: 'next tuesday' })
+  if (bad1 && bad1.ok === false && bad1.status === 400) ok('expire("next tuesday") is refused, not stored verbatim')
+  else bad(`expire("next tuesday") answered ${JSON.stringify(bad1).slice(0, 80)} — a garbled date would read as "no expiry" in every layer`)
+
+  const bad2 = world(seed).run('codes.expire', { code: 'RQ-ABCD-EFGH-JKMN-T', expires_at: '2027-13-45' })
+  if (bad2 && bad2.ok === false) ok('expire("2027-13-45") (impossible date) is refused')
+  else bad('expire("2027-13-45") was accepted')
+
+  const w3 = world(seed)
+  const good = w3.run('codes.expire', { code: 'RQ-ABCD-EFGH-JKMN-T', expires_at: '2027-06-30T00:00:00.000Z' })
+  if (good && good.ok === true && w3.row.getString('expires_at').startsWith('2027-06-30')) {
+    ok('expire(a real date) is stored in the canonical form')
+  } else bad(`expire(a real date) stored ${JSON.stringify(w3.row.getString('expires_at'))}`)
+
+  // A caller sending the space-separated PocketBase dialect must be normalised to
+  // the ISO form the other writers use, not stored as-is.
+  const w4 = world(seed)
+  const sp = w4.run('codes.expire', { code: 'RQ-ABCD-EFGH-JKMN-T', expires_at: '2027-06-30 00:00:00.000Z' })
+  const stored = w4.row.getString('expires_at')
+  if (sp && sp.ok === true && stored === '2027-06-30T00:00:00.000Z') ok('expire(space-dialect) is normalised to the one stored form')
+  else bad(`expire(space-dialect) stored ${JSON.stringify(stored)}`)
+
+  const w5 = world(seed)
+  const cleared = w5.run('codes.expire', { code: 'RQ-ABCD-EFGH-JKMN-T', expires_at: '' })
+  if (cleared && cleared.ok === true && w5.row.get('expires_at') === null) ok('expire("") clears the date to null (never expires)')
+  else bad(`expire("") left ${JSON.stringify(w5.row.get('expires_at'))}`)
+}
+
 // ── codes.set-term: 0 is the documented "never expires" and must be accepted ─
 {
   const w = world({ code: 'RQ-ABCD-EFGH-JKMN-T', term_days: 30 })

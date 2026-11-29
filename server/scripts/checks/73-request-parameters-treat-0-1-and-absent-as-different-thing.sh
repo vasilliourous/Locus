@@ -10,6 +10,10 @@
 #   * `codes.list` with a NEGATIVE `expiring_within_days` listed everything, while
 #     its own comment said a negative value "is refused" -- a comment asserting
 #     behaviour the code did not have, the same class as a lying label.
+#   * `codes.expire` stored any non-empty string verbatim (LE-407). No operator
+#     path reached it, but an unparseable date is read as "no expiry" by the
+#     heartbeat, null by codes.list and Unknown by the client -- a date shown in
+#     the console that silently does not exist. Now validated and canonicalised.
 #
 # Both are the falsy-zero family that also produced the live `setIfPresent` and
 # `first_seen_at` bugs: a value that is legitimate-but-falsy read as "absent". A
