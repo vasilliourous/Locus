@@ -74,8 +74,6 @@ export async function restartCore() {
   return invoke<void>('restart_core')
 }
 
-
-
 export type RunningMode = 'Service' | 'NotRunning'
 
 type ServiceHealth =
@@ -125,11 +123,9 @@ export const getPendingFailures = async () => {
   return invoke<PendingFailure[]>('get_pending_failures')
 }
 
-
 export const installService = async () => {
   return invoke<void>('install_service')
 }
-
 
 export const reinstallService = async () => {
   return invoke<void>('reinstall_service')
@@ -138,7 +134,3 @@ export const reinstallService = async () => {
 export const repairService = async () => {
   return invoke<void>('repair_service')
 }
-
-
-
-

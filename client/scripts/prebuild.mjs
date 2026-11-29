@@ -1038,7 +1038,11 @@ async function resolveServiceBundle() {
             `on a build of that platform.`,
         )
       }
-      await assertPinned(targetPath, extractedPin, `service helper "${targetFile}" (extracted)`)
+      await assertPinned(
+        targetPath,
+        extractedPin,
+        `service helper "${targetFile}" (extracted)`,
+      )
       await updateHashCache(targetPath)
       log_success(`Extracted service file: ${targetFile} (matches its pin)`)
     }

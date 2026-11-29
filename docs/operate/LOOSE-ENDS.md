@@ -151,8 +151,11 @@ deployed hub, a real installed client, a real in-use code).
    stopped page within one beat → console **Run session probe** shows
    "Override active" → **Mark in term** restores it. Then **Stop access…** with a
    reason and confirm the student sees that sentence.
-4. **Decide** LE-201 (S1), LE-202 (Q1), LE-203 (Q2), and the four redesign
-   questions LE-204–207 if they are still live.
+4. **Decide** the four redesign questions LE-204–207 if they are still live.
+   LE-201 (S1), LE-202 (Q1) and LE-203 (Q2) are already settled and built
+   (§1 and §4 above): S1 ships as the request-only `probe_capable` flag, Q1 as
+   the capability tile beside "Last seen", Q2 as bulk term/expiry with bulk
+   *state* change declined. Nothing is outstanding on them.
 
 ---
 

@@ -1,7 +1,11 @@
 import { useLockFn } from 'ahooks'
 import i18n from 'i18next'
 
-import { getClashInfo, getRuntimeConfig, patchClashConfig } from '@/services/cmds'
+import {
+  getClashInfo,
+  getRuntimeConfig,
+  patchClashConfig,
+} from '@/services/cmds'
 import { revalidateQuery, useQuery } from '@/services/query-client'
 
 const PORT_KEYS = [
