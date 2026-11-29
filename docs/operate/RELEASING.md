@@ -174,12 +174,12 @@ gh secret set CHRYSALIS_UPDATE_KEY --repo vasilliourous/Locus < .chrysalis-keys/
 gh secret list --repo vasilliourous/Locus   # confirms it exists; never prints the value
 ```
 
-**`CHRYSALIS_UPDATE_KEY` is the name to use; `LOCUS_UPDATE_KEY` still works.** The
-workflow reads both and resolves them to one variable, so creating the new secret
-and landing this change cannot race each other into an empty key — which is the
-failure mode that makes this rename different from every other one, because a
-missing secret produces *unsigned builds*, not an error about a name. The alias
-retires when `gh secret list` shows the new name everywhere that builds.
+**`CHRYSALIS_UPDATE_KEY` is the only name since 2026-11-29.** The workflow read the
+`LOCUS_UPDATE_KEY` alias as well between 2026-11-25 and then, because a missing
+secret produces *unsigned builds* rather than an error about a name, so creating
+the new secret and landing the change could not race into an empty key. That race
+is over: `gh secret list` shows the new name, the alias half was deleted, and §53
+fails the build if a `secrets.LOCUS_UPDATE_KEY` reference comes back.
 
 Use the **same** key, not a new one — its public half is compiled into every
 installed client, so a replacement key produces updates those clients all refuse.
@@ -254,7 +254,7 @@ and signed** — the platform behind the original defect report.
 > | `CHRYSALIS_UPDATE_KEY` Actions secret | the workflow reads both names, so nothing breaks either way — but the alias retires only when you create the new one | `client/docs/SIGNING.md` §4a |
 > | `server/scripts/hooks-sync.sh` | the bootstrap header is accepted under both spellings **in this tree**; the hub runs its own copy, so a repo-only change is inert | `docs/reference/NAME-MIGRATION.md` §3.4 |
 > | `hooks-sync.sh --fetch-service` | **`fetch-release.py` runs from the hub as its own copy, and it is the only thing that can publish a release.** A hub on the old resolver cannot resolve a `chrysalis-*` release and refuses it as missing assets. **Deploy this BEFORE cutting the first tag under the new filenames** — this is the one ordering that can strand a release | `docs/operate/UPDATE-SYSTEM.md`, `NAME-MIGRATION.md` §3.1 |
-> | The bundle re-encrypt | the signing key is stored inside `server/secrets.env.age`; the alias `LOCUS_UPDATE_KEY_B64` retires only on a re-encrypt | `docs/reference/NAME-MIGRATION.md` §3.3 |
+> | ~~The bundle re-encrypt~~ **done 2026-11-29** | the signing key is stored inside `server/secrets.env.age`; the alias `LOCUS_UPDATE_KEY_B64` retired on the re-encrypt, verified against the compiled pubkey | `docs/reference/NAME-MIGRATION.md` §3.3 |
 >
 > The GitHub remote (`vasilliourous/Locus`) is **not** moved by this release. Every
 > reader of it takes `GITHUB_REPO`, so a rename needs no code change — only the

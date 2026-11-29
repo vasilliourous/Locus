@@ -20,7 +20,7 @@ const DAY = 24 * 60 * 60 * 1000
 const now = Date.now()
 const iso = (ms) => new Date(ms).toISOString()
 
-function mkCode({ code, tier, label = '', middleman = '', activated = null, expires = null, term = 70, suspended = false, released = null, lastSeen = null, notes = '', fingerprint = '' }) {
+function mkCode({ code, tier, label = '', middleman = '', activated = null, expires = null, term = 70, suspended = false, released = null, lastSeen = null, notes = '', fingerprint = '', probeSupport = undefined }) {
   const redeemed = !!activated
   const isExp = expires !== null && expires < now
   const status = suspended ? 'suspended' : isExp ? 'expired' : redeemed ? 'redeemed' : 'available'
@@ -35,6 +35,10 @@ function mkCode({ code, tier, label = '', middleman = '', activated = null, expi
     expires_at: expires === null ? '' : iso(expires),
     activated_at: activated === null ? '' : iso(activated),
     last_seen_at: lastSeen === null ? '' : iso(lastSeen),
+    // S1: "" for a build that predates the flag, 'yes'/'no' otherwise. The
+    // fixture deliberately carries BOTH so the console's three-state rendering
+    // is exercised rather than assumed.
+    probe_support: probeSupport === undefined ? '' : probeSupport,
     middleman,
     label,
     notes,
@@ -50,12 +54,12 @@ function mkCode({ code, tier, label = '', middleman = '', activated = null, expi
 }
 
 const codes = [
-  mkCode({ code: 'RQ-ABCD-EFGH-JKMN-T', tier: 'strike', label: 'Macleans Y13 — Tom R', middleman: 'Sarah', activated: now - 40 * DAY, expires: now + 30 * DAY, lastSeen: now - 2 * 60 * 1000, fingerprint: 'a1b2c3d4e5f6a7b8' }),
-  mkCode({ code: 'RQ-BCDE-FGHJ-KMNP-2', tier: 'strike', label: 'Macleans Y13 — Priya S', middleman: 'Sarah', activated: now - 60 * DAY, expires: now + 3 * DAY, lastSeen: now - 6 * 60 * 1000, fingerprint: 'b2c3d4e5f6a7b8c9' }),
+  mkCode({ code: 'RQ-ABCD-EFGH-JKMN-T', probeSupport: 'yes', tier: 'strike', label: 'Macleans Y13 — Tom R', middleman: 'Sarah', activated: now - 40 * DAY, expires: now + 30 * DAY, lastSeen: now - 2 * 60 * 1000, fingerprint: 'a1b2c3d4e5f6a7b8' }),
+  mkCode({ code: 'RQ-BCDE-FGHJ-KMNP-2', probeSupport: 'no', tier: 'strike', label: 'Macleans Y13 — Priya S', middleman: 'Sarah', activated: now - 60 * DAY, expires: now + 3 * DAY, lastSeen: now - 6 * 60 * 1000, fingerprint: 'b2c3d4e5f6a7b8c9' }),
   mkCode({ code: 'RQ-CDEF-GHJK-MNPQ-3', tier: 'budget', label: 'Auckland Grammar — Wiremu K', middleman: 'Dave', activated: now - 68 * DAY, expires: now + 2 * DAY, lastSeen: now - 3 * 60 * 60 * 1000 }),
   mkCode({ code: 'RQ-DEFG-HJKM-NPQR-4', tier: 'strike', label: 'Westlake Girls — Ana M', middleman: 'Sarah', activated: now - 100 * DAY, expires: now - 3 * DAY, lastSeen: now - 5 * DAY }),
   mkCode({ code: 'RQ-EFGH-JKMN-PQRS-5', tier: 'free', label: '', middleman: '', activated: null, expires: null, term: 0 }),
-  mkCode({ code: 'RQ-FGHJ-KMNP-QRST-6', tier: 'strike', label: 'Rangitoto — Chris L', middleman: 'Dave', activated: now - 20 * DAY, expires: now + 50 * DAY, lastSeen: now - 9 * DAY, released: now - 4 * DAY }),
+  mkCode({ code: 'RQ-FGHJ-KMNP-QRST-6', tier: 'strike', label: 'Rangitoto — Chris L', middleman: 'Dave', activated: now - 20 * DAY, expires: now + 50 * DAY, lastSeen: now - 9 * DAY, released: now - 4 * DAY, fingerprint: 'c3d4e5f6a7b8c9d0' }),
   mkCode({ code: 'RQ-GHJK-MNPQ-RSTV-7', tier: 'strike', label: 'St Kentigern — Sam T', middleman: 'Sarah', activated: now - 10 * DAY, expires: now + 60 * DAY, suspended: true, lastSeen: now - 30 * 60 * 1000 }),
   mkCode({ code: 'RQ-HJKM-NPQR-STVW-8', tier: 'free', label: 'Kings College — Jess W', middleman: '', activated: now - 15 * DAY, expires: null, term: 0, lastSeen: now - 20 * 60 * 1000 }),
   mkCode({ code: 'RQ-JKMN-PQRS-TVWX-9', tier: 'budget', label: 'Macleans Y12 — Liam O', middleman: 'Dave', activated: now - 55 * DAY, expires: now + 15 * DAY, lastSeen: now - 4 * 60 * 1000 }),
@@ -219,6 +223,27 @@ const release = {
   },
 }
 
+// Luhn-mod-N over the code body, byte-identical to admin_console.pb.js and the
+// client's luhn.go. Import validates it, so a mock that only checked length
+// would accept codes the hub rejects (and vice versa).
+const CODE_CHARSET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+const CODE_N = CODE_CHARSET.length
+function codeChecksum(body) {
+  let sum = 0
+  let alt = false
+  for (let i = body.length - 1; i >= 0; i--) {
+    let v = CODE_CHARSET.indexOf(body[i])
+    if (v < 0) return null
+    if (alt) {
+      v *= 2
+      if (v >= CODE_N) v = v - CODE_N + 1
+    }
+    sum += v
+    alt = !alt
+  }
+  return CODE_CHARSET[(CODE_N - (sum % CODE_N)) % CODE_N]
+}
+
 const server = http.createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Headers', '*')
@@ -277,8 +302,14 @@ const server = http.createServer((req, res) => {
           ? 'expired'
           : c.force_state === 'released'
             ? 'released'
+            // Mirrors session_probe.pb.js: a code that was SOLD and is now free
+            // (first_seen_at survives; activated_at does not) is `released`, not
+            // `never-activated`. The two shapes are a release (force_state pinned)
+            // and an undo-release (force_state cleared, claim not restored).
             : !c.activated_at
-              ? 'never-activated'
+              ? c.first_seen_at
+                ? 'released'
+                : 'never-activated'
               : releasedPending
                 ? 'released-unclaimed'
                 : 'active'
@@ -349,6 +380,70 @@ const server = http.createServer((req, res) => {
         return send({ tiers })
       case 'releases.get':
         return send({ release })
+      // ── The settings panels' writers ──
+      //
+      // These were MISSING from the stand-in, so the Tiers / Releases /
+      // Maintenance panels answered "unknown action" and every save in them
+      // looked like a UI failure. Added 2026-11-29 while tracing the adjacent
+      // surfaces control-by-control (LE-406). Each mirrors its handler's
+      // VALIDATION as well as its effect, because the validation is what an
+      // operator meets.
+      case 'tiers.update': {
+        const t = tiers.find((x) => x.tier === String(body.tier || '').trim())
+        if (!t) return fail(404, 'Tier not found')
+        if (body.server_port !== undefined) {
+          const p = Number(body.server_port)
+          if (!Number.isInteger(p) || p < 1 || p > 65535) return fail(400, 'server_port must be 1-65535')
+          t.server_port = p
+        }
+        if (body.uot_port !== undefined) {
+          const u = Number(body.uot_port)
+          if (!Number.isInteger(u) || u < 0 || u > 65535) return fail(400, 'uot_port must be 0-65535')
+          t.uot_port = u === 0 ? 0 : u
+        }
+        if (body.server !== undefined && String(body.server).trim()) t.server = String(body.server).trim()
+        if (body.method !== undefined && String(body.method).trim()) t.method = String(body.method).trim()
+        if (body.hub_alias !== undefined) t.hub_alias = String(body.hub_alias).trim()
+        if (body.active !== undefined) t.active = !!body.active
+        if (body.udp_relay !== undefined) t.udp_relay = !!body.udp_relay
+        return send({ tier: t })
+      }
+      case 'releases.publish': {
+        const v = String(body.version || '').trim().replace(/^v/, '')
+        if (!v) return fail(400, 'version is required')
+        if (!/^[0-9]+\.[0-9]+\.[0-9]+/.test(v)) return fail(400, 'version must look like 1.2.3')
+        release.version = v
+        return send({ version: v })
+      }
+      case 'releases.set': {
+        const v = String(body.version || '').trim().replace(/^v/, '')
+        if (!v) return fail(400, 'version is required')
+        if (!/^[0-9]+\.[0-9]+\.[0-9]+/.test(v)) return fail(400, 'version must look like 1.2.3')
+        release.version = v
+        release.active = body.active === undefined ? true : !!body.active
+        return send({ release })
+      }
+      case 'codes.import': {
+        const items = body.codes
+        if (!items || typeof items.length !== 'number') return fail(400, 'codes must be an array')
+        if (items.length === 0) return fail(400, 'codes is empty')
+        if (items.length > 500) return fail(400, 'at most 500 codes per import')
+        const created = [], rejected = [], skipped = []
+        for (const entry of items) {
+          const raw = String((entry && entry.code) || '').trim().toUpperCase()
+          if (!raw) { rejected.push({ code: '(empty)', reason: 'no code' }); continue }
+          const flat = raw.replace(/-/g, '')
+          if (flat.length !== 15) { rejected.push({ code: raw, reason: 'not in RQ-XXXX-XXXX-XXXX-C form' }); continue }
+          if (codeChecksum(flat.substring(0, 14)) !== flat.substring(14)) {
+            rejected.push({ code: raw, reason: 'checksum does not match (Luhn)' })
+            continue
+          }
+          const existing = codes.find((c) => c.code === raw)
+          if (existing) { skipped.push(raw); continue }
+          created.push(raw)
+        }
+        return send({ created, skipped, rejected, remapped: [], servable_tiers: tiers.filter((t) => t.active).map((t) => t.tier) })
+      }
       case 'codes.renew': {
         const c = codes.find((x) => x.code === String(body.code || '').toUpperCase())
         if (!c) {

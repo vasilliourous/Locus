@@ -40,6 +40,8 @@ import type { CodeRow, HistoryEvent, ProbeSummary } from './model'
 import {
   livenessOf,
   livenessText,
+  probeSupportOf,
+  probeSupportLabel,
   remainingText,
   shortDate,
   shortDateTime,
@@ -638,6 +640,19 @@ const planOptions = computed(() => {
             <strong>{{ livenessOf(row) === 'unknown' ? '—' : livenessText(row) }}</strong>
             <span v-if="livenessOf(row) === 'unknown'" class="v">never checked in</span>
           </div>
+          <!-- S1 (Q1): the client's probe capability sits BESIDE "Last seen",
+               because it is a property of the installed build, not of a probe run.
+               "unknown" is spelled out and explained: every build released before
+               the flag sends nothing, so it is the normal answer for an existing
+               install — never rendered as "unsupported". -->
+          <div class="ins-fact">
+            <span class="k">Probe support</span>
+            <strong :title="probeSupportLabel(probeSupportOf(row)).why">
+              {{ probeSupportLabel(probeSupportOf(row)).text }}
+            </strong>
+            <span v-if="probeSupportOf(row) === 'unknown'" class="v">predates the flag</span>
+            <span v-else class="v">as reported by the client</span>
+          </div>
           <div class="ins-fact">
             <span class="k">Who sold it</span>
             <strong>{{ row.middleman || '—' }}</strong>
@@ -717,17 +732,19 @@ const planOptions = computed(() => {
           </button>
           <span v-if="probeRanAt" class="muted ins-probe-when">ran {{ shortDateTime(probeRanAt) }}</span>
         </div>
-        <!-- R3/I7: what we know about the DEVICE'S build BEFORE running.
-             Nothing in the system records it — the heartbeat carries no version
-             (`heartbeat.rs` sends code/fingerprint/token only) and the hub stores
-             none — so the honest answer is "unknown", and it must never read as
-             "unsupported" or "supported". Probe support is a property of the
-             installed build, so it is unknown for the same reason. -->
+        <!-- R3/I7, after S1 (2026-11-29).
+             The heartbeat now carries a CAPABILITY FLAG, so the panel can answer
+             "does this build support the probe?" — see the Probe support tile,
+             which sits beside "Last seen" because it is a property of the client
+             rather than of a run. What has NOT changed: no version is recorded,
+             and a build that predates the flag says nothing, which reads as
+             `unknown` and never as `unsupported`. The per-run line inside the
+             result still reports whether the client's own half arrived. -->
         <p class="foot-note ins-probe-build">
-          <strong>Client build: unknown.</strong>
-          Nothing records the version of the app on the student's machine, so this panel cannot tell whether it
-          supports the probe. A run below tests the hub's view of this code and device; the client's own report is
-          not stored.
+          <strong>No build number is recorded.</strong>
+          The flag above says whether the installed app can run the probe; it does
+          not name a version, so nothing here can be read as a compatibility
+          claim. A run below tests the hub's view of this code and device.
         </p>
         <div v-if="probeError" class="msg err">
           <strong>The probe did not answer.</strong>

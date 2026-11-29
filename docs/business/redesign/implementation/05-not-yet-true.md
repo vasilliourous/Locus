@@ -5,6 +5,7 @@ audience:    builder
 status:      design-record
 authoritative-for: what has not been run, tested, or seen
 verified-against: docs/reference/DEVICE-IDENTITY.md, docs/reference/FIXES.md
+authoritative-superseded-by: docs/operate/LOOSE-ENDS.md (the index of open items)
 ```
 
 > **Read this before trusting anything else in this directory.** Every other

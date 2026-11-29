@@ -13,8 +13,8 @@ So the arrangement is now:
 
 | Copy | Where | Recoverable? |
 |---|---|---|
-| **Durable** | `LOCUS_UPDATE_KEY_B64` (a DEPRECATED ALIAS key name inside the bundle — see [`../docs/reference/NAME-MIGRATION.md`](../docs/reference/NAME-MIGRATION.md)) in [`server/secrets.env.age`](../server/secrets.env.age) (committed) | **Yes** — clone + passphrase |
-| CI | GitHub Actions secret `LOCUS_UPDATE_KEY` (also a DEPRECATED ALIAS name; renaming it is an operator action, not a code change) | No — Actions secrets are write-only by design |
+| **Durable** | `CHRYSALIS_UPDATE_KEY_B64` in [`server/secrets.env.age`](../server/secrets.env.age) (committed). The `LOCUS_UPDATE_KEY_B64` alias retired on the 2026-11-29 re-encrypt — see [`../docs/reference/NAME-MIGRATION.md`](../docs/reference/NAME-MIGRATION.md) §3.3 | **Yes** — clone + passphrase |
+| CI | GitHub Actions secret `CHRYSALIS_UPDATE_KEY` (the `LOCUS_UPDATE_KEY` alias retired 2026-11-29) | No — Actions secrets are write-only by design |
 | Offline | `~/.chrysalis-secrets/chrysalis_update.key`, outside the repo | Yes |
 | **Cache** | `chrysalis_update.key` in this directory | **Don't care** — regenerated every session |
 
@@ -56,10 +56,10 @@ it rather than `base64 -d` by hand:
 
 - **Never `git add -f` anything here except this README.** `git ls-files
   .chrysalis-keys/` must print exactly `.chrysalis-keys/README.md`; `check-consistency.sh`
-  §5b fails the build if it prints anything else.
+  §5 (assertion b) fails the build if it prints anything else.
 - **Never treat the file here as the backup.** If you find yourself copying it
   somewhere "just in case", the thing to do instead is confirm
-  `LOCUS_UPDATE_KEY_B64` in the bundle is current — that is the copy that
+  `CHRYSALIS_UPDATE_KEY_B64` in the bundle is current — that is the copy that
   survives.
 - **Never generate a replacement keypair to fix a missing key.** Generating is not
   recovery: it changes the key ID the updater trusts, so the clients that need the
@@ -75,9 +75,9 @@ it rather than `base64 -d` by hand:
   compares key IDs. Fails loudly on a stale bundle entry or a rotated pubkey.
 - `server/scripts/release-gate.sh` step 5 — the same comparison for the on-disk
   file, and the gate that fails a release rather than signing with a wrong key.
-- `server/scripts/check-consistency.sh` §5b — asserts this README is the only
-  tracked file here, that it names the bundle, and that the extraction script
-  exists; §5c asserts the plaintext `.secrets.env` is never tracked.
+- `server/scripts/check-consistency.sh` §5 — assertion (b) asserts this README is the
+  only tracked file here, that it names the bundle, and that the extraction script
+  exists; assertion (c) asserts the plaintext `.secrets.env` is never tracked.
 
 The two published and bundled copies currently agree on key ID
 `4DA9B48F39251CEF`, shipped from `3.3.0`.

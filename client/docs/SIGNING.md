@@ -93,7 +93,7 @@ negative cases are recorded here.
 | **Underlying minisign key** | `RWTvHCU5j7SpTcZwVzJn852JUdL4vuLPBVD/uEpcMMbnlzulYxCJf6hF` |
 | **Where it lives** | `client/src-tauri/tauri.conf.json` → `plugins.updater.pubkey` |
 | **Secret key** | The `*_UPDATE_KEY_B64` entry in `server/secrets.env.age` — the durable copy. `.chrysalis-keys/chrysalis_update.key` is a per-session cache extracted from it. The entry is `CHRYSALIS_UPDATE_KEY_B64`, or `LOCUS_UPDATE_KEY_B64` in any bundle encrypted before 2026-11-25; both scripts accept either. |
-| **Where it must go** | GitHub Actions secret `CHRYSALIS_UPDATE_KEY` (or its `LOCUS_UPDATE_KEY` alias), **and** an offline copy you control, **and** a passphrase-encrypted backup inside `server/secrets.env.age` |
+| **Where it must go** | GitHub Actions secret `CHRYSALIS_UPDATE_KEY` (**the only name since 2026-11-29**), **and** an offline copy you control, **and** a passphrase-encrypted backup inside `server/secrets.env.age` |
 | Key ID | `4DA9B48F39251CEF` (shown in the `.pub` comment line) |
 
 The three-way custody in the last row is not decoration. The reason this rotation
@@ -237,7 +237,7 @@ Then, **before shipping anything**:
 
 ## 4a. Installing the secret on GitHub — and why a migrated repo loses it
 
-**CI reads the key from the repository's Actions secret `CHRYSALIS_UPDATE_KEY`, falling back to `LOCUS_UPDATE_KEY`.**
+**CI reads the key from the repository's Actions secret `CHRYSALIS_UPDATE_KEY`, and only that name.** The `LOCUS_UPDATE_KEY` alias was retired on 2026-11-29.
 If it is absent the signing step fails with:
 
 ```text

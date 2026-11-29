@@ -242,10 +242,10 @@ Verified, in this checkout:
 
 | Check | Result |
 |---|---|
-| `server/scripts/liveness-consistency.js` | **36 assertions pass** |
-| `server/scripts/probe-hook-consistency.js` | **48 assertions pass** (runs the real handler) |
-| §58 in `check-consistency.sh` | **OK** (3 assertions, 84 total) |
-| `cargo test` (client) | **817 pass, 0 fail**, incl. 12 probe tests |
+| `server/scripts/liveness-consistency.js` | **38 assertions pass** |
+| `server/scripts/probe-hook-consistency.js` | **73 assertions pass** (runs the real handler) |
+| §58 in `check-consistency.sh` | **OK** (38 + 73 assertions, plus the column check) |
+| `cargo test` (client) | **825 pass, 0 fail**, incl. 12 probe tests |
 | `cargo clippy --all-targets --features clippy -- -D warnings` | clean |
 | `cargo fmt --check` | clean |
 | `scripts/check-rust-deps.sh` | 0 dead dependencies |
@@ -255,6 +255,13 @@ Verified, in this checkout:
 
 Each new guard was **shown to fail** against the code it catches — §6 above and
 `server/scripts/liveness-consistency.js` carry the evidence.
+
+> **The counts in §8.2 were re-measured on 2026-11-29** and had drifted: liveness
+> 36 → **38**, probe 48 → **73**, `cargo test` 817 → **825**. Three stale numbers
+> in a table whose whole purpose is to be checkable — the "count in prose"
+> defect class [`DOC-AUDIT.md`](DOC-AUDIT.md) records. Re-derive before trusting
+> them: `grep -c '^OK' <script>`, and `cargo test | awk` over the `test result`
+> lines.
 
 ### 8.3 Test plan: what is structural and what is not
 

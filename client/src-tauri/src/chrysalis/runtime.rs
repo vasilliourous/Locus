@@ -991,6 +991,245 @@ mod tests {
     /// The sentences are NOT retyped here: they are read out of
     /// `heartbeat.pb.js`, so a hub-side reword fails this test rather than
     /// silently sending every deployed client down the credential-deleting path.
+    /// The hub's REAL bytes, captured from the deployed hub on 2026-11-29, must
+    /// deserialise into the client's own structs and take the right branch.
+    ///
+    /// # Why captured bytes and not a hand-written fixture
+    ///
+    /// `STILL-OPEN.md` ("the contract lock records names, not shapes") names the
+    /// gap: the wire contract asserted that `POST /api/heartbeat` EXISTS on both
+    /// sides, and never that what the hook RETURNS deserialises into
+    /// `HeartbeatResponse`. A field the hook stops sending then fails at the
+    /// client, in the field, with no test anywhere — which is the
+    /// `enforcement_version`/`codes.bound` class, one layer out.
+    ///
+    /// These fixtures are transcripts, not authored JSON: `/api/activate`,
+    /// `/api/heartbeat` (200, 403, 410) and `/api/session-probe` were called
+    /// against the live hub and the bodies saved verbatim (password redacted,
+    /// hostname and device id neutralised). Re-capture with
+    /// `docs/business/redesign/implementation/09-live-test-2026-11-29.md`.
+    ///
+    /// What it pins, in order of how much it would hurt to lose:
+    ///
+    ///   1. A live 200 deserialises and is `is_ok()` — a shape drift here would
+    ///      make every beat `Unreachable` and eventually lapse the tunnel.
+    ///   2. A live **403** classifies as a refusal whose reason CONTAINS
+    ///      "suspended", so `handle_refusal` keeps the credential. The opposite
+    ///      is a permanent lock-out for a code an operator released.
+    ///   3. A live 410 does NOT read as a suspension — an expiry deletes the
+    ///      credential, which is the intended end of a lapsed subscription.
+    #[test]
+    fn the_hubs_real_responses_deserialise_into_the_clients_structs() {
+        use crate::chrysalis::heartbeat::classify_response;
+
+        let hb_ok = include_str!("../../tests/fixtures/hub/heartbeat_ok.json");
+        let outcome = classify_response(200, hb_ok);
+        match &outcome {
+            BeatOutcome::Ok(parsed) => {
+                assert!(
+                    parsed.is_ok(),
+                    "a live 200 heartbeat must be is_ok(): status {:?}",
+                    parsed.status
+                );
+                assert_eq!(parsed.tier.as_deref(), Some("strike"), "tier must survive the wire");
+                assert!(parsed.udp_relay, "udp_relay must survive the wire");
+                let cfg = parsed.server_config.as_ref().expect("server_config must deserialise");
+                assert_eq!(cfg.server_port, 8445, "server_port must be the hub's port");
+                assert!(
+                    !cfg.password.is_empty(),
+                    "password must be present or the client cannot build a tunnel"
+                );
+                // The three-shape expiry: a live date must be `Some(Some(date))`,
+                // not the collapsed `Option<String>` that once lost a cleared date.
+                assert!(
+                    matches!(parsed.expires_at, Some(Some(ref d)) if d.starts_with("2026-12-29")),
+                    "a live expiry must arrive as Some(Some(date)), got {:?}",
+                    parsed.expires_at
+                );
+            }
+            other => panic!("a live 200 heartbeat must classify as Ok, got {other:?}"),
+        }
+
+        let hb_suspended = include_str!("../../tests/fixtures/hub/heartbeat_suspended.json");
+        match classify_response(403, hb_suspended) {
+            BeatOutcome::Refused { reason } => assert!(
+                is_suspension(&reason),
+                "a live 403 sentence MUST read as a suspension so the credential is kept; got {reason:?}"
+            ),
+            other => panic!("a live 403 must classify as Refused, got {other:?}"),
+        }
+
+        let hb_expired = include_str!("../../tests/fixtures/hub/heartbeat_expired.json");
+        match classify_response(410, hb_expired) {
+            BeatOutcome::Refused { reason } => assert!(
+                !is_suspension(&reason),
+                "a live 410 (expired) must NOT read as a suspension — an expiry ends the subscription; got {reason:?}"
+            ),
+            other => panic!("a live 410 must classify as Refused, got {other:?}"),
+        }
+    }
+
+    /// LE-401 Gap 1: every wire field is asserted by VALUE, not by name.
+    ///
+    /// "The contract lock records names, not shapes" (Gap 1) said a field keeping
+    /// its name while its MEANING changes passes every guard. A name in a lock is
+    /// satisfied by a rename-proof key; only a value assertion can catch
+    /// `server_port` starting to carry something else.
+    ///
+    /// `heartbeat_full.json` is SYNTHETIC, derived from the live capture by adding
+    /// the fields that capture omitted (a paying tier sends no free allowance and
+    /// no update offer at that moment). It is labelled synthetic because it is not
+    /// a transcript; the live 200/403/410 bodies in `heartbeat_ok.json` etc. are.
+    /// The live one also proves the ABSENT fields stay `None`, which is the other
+    /// half of the check: a hub that starts sending `free_allowance_mb` to a
+    /// paying tier would otherwise pass unnoticed.
+    #[test]
+    fn every_heartbeat_wire_field_is_asserted_by_value() {
+        use crate::chrysalis::heartbeat::HeartbeatResponse;
+        let full: HeartbeatResponse =
+            serde_json::from_str(include_str!("../../tests/fixtures/hub/heartbeat_full.json"))
+                .expect("the full-shape fixture must deserialise");
+
+        assert_eq!(full.status, "ok", "status carries the liveness verdict");
+        assert_eq!(full.tier.as_deref(), Some("strike"), "tier decides the tunnel config");
+        assert!(full.udp_relay, "udp_relay decides whether UDP is tunnelled");
+        assert_eq!(
+            full.hub_alias.as_deref(),
+            Some("https://hub2.example.org"),
+            "hub_alias is the rescue host"
+        );
+        assert_eq!(
+            full.free_allowance_mb,
+            Some(1024),
+            "free_allowance_mb is MEBIBYTES, not bytes"
+        );
+        assert_eq!(
+            full.free_throttle_mbps,
+            Some(25),
+            "free_throttle_mbps is megabits per second"
+        );
+        assert_eq!(
+            full.enforcement_version,
+            Some(4),
+            "enforcement_version gates the expiry field"
+        );
+        assert_eq!(
+            full.update_available.as_deref(),
+            Some("3.5.3"),
+            "update_available names the offered build"
+        );
+        assert_eq!(
+            full.update_url.as_deref(),
+            Some("https://hub.example.org/updates/3.5.3/")
+        );
+        for (name, got, want) in [
+            ("update_linux", full.update_linux.as_deref(), "chrysalis-linux-amd64"),
+            (
+                "update_windows",
+                full.update_windows.as_deref(),
+                "installer-Chrysalis_3.5.3_x64-setup.exe",
+            ),
+            (
+                "update_macos_arm",
+                full.update_macos_arm.as_deref(),
+                "chrysalis-darwin-arm64.app.tar.gz",
+            ),
+            (
+                "update_macos_intel",
+                full.update_macos_intel.as_deref(),
+                "chrysalis-darwin-amd64.app.tar.gz",
+            ),
+        ] {
+            assert!(
+                got.is_some_and(|u| u.ends_with(want)),
+                "{name} must end with the frozen artifact name {want}, got {got:?}"
+            );
+        }
+        let cfg = full.server_config.as_ref().expect("server_config must be present");
+        assert_eq!(cfg.server, "hub.example.org", "server is the host the client dials");
+        assert_eq!(cfg.server_port, 8445, "server_port is the TCP port, not the UoT one");
+        assert_eq!(cfg.method, "2022-blake3-aes-256-gcm", "method selects the cipher");
+        assert_eq!(
+            cfg.uot_port, 8446,
+            "uot_port is the UDP-over-TCP endpoint, distinct from server_port"
+        );
+        assert_eq!(
+            cfg.password, "FIXTURE-REDACTED",
+            "password must arrive intact or no tunnel can be built"
+        );
+
+        // The other half: a live paying-tier beat sends NONE of the free/update
+        // fields, and they must deserialise as None rather than as zero.
+        let live: HeartbeatResponse = serde_json::from_str(include_str!("../../tests/fixtures/hub/heartbeat_ok.json"))
+            .expect("the live capture must deserialise");
+        assert_eq!(
+            live.free_allowance_mb, None,
+            "a live paying-tier beat carries no allowance"
+        );
+        assert_eq!(
+            live.free_throttle_mbps, None,
+            "a live paying-tier beat carries no throttle"
+        );
+        assert_eq!(
+            live.update_available, None,
+            "a live beat with no release offered must not invent one"
+        );
+        assert_eq!(live.update_linux, None);
+        assert_eq!(
+            live.hub_alias, None,
+            "hub_alias absent is the normal case and must stay silent"
+        );
+    }
+
+    /// S1, the REQUEST half: the capability flag must actually be on the wire.
+    ///
+    /// The response fixtures cannot prove this — the flag travels only in the
+    /// request — so a build could ship with the field declared and never
+    /// serialised, and every client would read `unknown` forever while the tests
+    /// stayed green. That is the "declared but not sent" shape this project has
+    /// paid for (`uot_port`, `download_*`), so it gets an assertion of its own.
+    #[test]
+    fn the_heartbeat_request_carries_the_probe_capability_flag() {
+        use crate::chrysalis::contract::HeartbeatRequest;
+
+        let body = HeartbeatRequest {
+            code: "RQ-ABCD-EFGH-JKMN-T",
+            fingerprint: "devicefingerprint",
+            token: "",
+            probe_capable: true,
+        };
+        let wire = serde_json::to_value(&body).expect("the request must serialise");
+
+        assert_eq!(
+            wire.get("probe_capable").and_then(|v| v.as_bool()),
+            Some(true),
+            "a build that can probe MUST say so on the wire; got {wire}"
+        );
+        // ...AND THE CALL SITE MUST USE IT. A declared field that `beat()` fills
+        // with a default is the "declared but not sent" defect exactly: the wire
+        // assertion above passes on a hand-built struct, so without this the test
+        // would stay green while every real heartbeat omitted the flag.
+        let beat_src = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/chrysalis/heartbeat.rs"),
+        )
+        .expect("heartbeat.rs must be readable from src-tauri");
+        assert!(
+            beat_src.contains("probe_capable: true"),
+            "beat() must send probe_capable: true — a build that can probe must say so, or every client reads unknown forever"
+        );
+
+        // The frozen names must survive the addition unchanged.
+        assert_eq!(wire.get("code").and_then(|v| v.as_str()), Some("RQ-ABCD-EFGH-JKMN-T"));
+        assert_eq!(
+            wire.get("fingerprint").and_then(|v| v.as_str()),
+            Some("devicefingerprint")
+        );
+        assert!(
+            wire.get("token").is_some(),
+            "token is a frozen field, emitted empty rather than omitted"
+        );
+    }
+
     #[test]
     fn the_release_eviction_the_hub_sends_reaches_the_suspension_path() {
         let hook = std::fs::read_to_string(

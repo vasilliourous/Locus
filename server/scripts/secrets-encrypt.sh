@@ -99,13 +99,14 @@ VPS_PW
 # got its own entry for — a key absent from the bundle becomes a surprise on the
 # VPS, not at this prompt.
 #
-# THE SIGNING KEY IS AN EITHER-OF, NOT A REQUIRED NAME. It left the list above
-# on 2026-11-25 because the name is a key INSIDE the committed ciphertext: a
-# bundle written before that date carries `LOCUS_UPDATE_KEY_B64`, one re-encrypted
-# after it carries `CHRYSALIS_UPDATE_KEY_B64`, and demanding one spelling would
-# refuse every bundle of the other generation. The check below requires exactly
-# one of them, and requires that they are not BOTH present — two definitions is
-# the silent-shadowing case this script already rejects elsewhere.
+# THE SIGNING KEY IS A NAMED ENTRY, AND THE ALIAS IS RETIRED (2026-11-29).
+#
+# It left the literal list on 2026-11-25 because the name is a key INSIDE the
+# committed ciphertext, so a bundle written before that date carried
+# `LOCUS_UPDATE_KEY_B64`. The bundle was re-encrypted under the new name on
+# 2026-11-29, so this now demands `CHRYSALIS_UPDATE_KEY_B64` and REFUSES the
+# alias: a bundle still carrying the old spelling is one that has not been
+# re-encrypted, and accepting it would keep a retired name load-bearing.
 # See docs/reference/NAME-MIGRATION.md §3.3.
 #
 # STEALTH_PASS stays OPTIONAL (retired tier) but must still be a real value if
@@ -114,26 +115,28 @@ VPS_PW
 
 missing=""
 
-# ── The signing-key entry: exactly ONE of the two names ──
+# ── The signing-key entry: the CURRENT name only ──
 #
-# A bundle carries the key under one spelling or the other, never both. Absent
-# from both is fatal (the extractor would have nothing to read); present under
-# both is fatal too, because the LAST definition wins and which one that is
-# depends on file order — a silent shadowing the duplicate check further down
-# would catch only by accident, since the names differ.
-_update_key_found=""
-for _name in CHRYSALIS_UPDATE_KEY_B64 LOCUS_UPDATE_KEY_B64; do
-    if grep -qE "^${_name}=" "$IN_FILE" 2>/dev/null; then
-        _update_key_found="${_update_key_found} ${_name}"
+# The alias `LOCUS_UPDATE_KEY_B64` is refused rather than accepted, for the same
+# reason a retired secret name is refused in the workflow: a name that still
+# resolves is a bundle nobody re-encrypted, and silently accepting it keeps a
+# retired spelling load-bearing. The message names the fix.
+if ! grep -qE '^CHRYSALIS_UPDATE_KEY_B64=' "$IN_FILE" 2>/dev/null; then
+    if grep -qE '^LOCUS_UPDATE_KEY_B64=' "$IN_FILE" 2>/dev/null; then
+        missing="${missing} CHRYSALIS_UPDATE_KEY_B64(absent — the bundle still uses the RETIRED alias LOCUS_UPDATE_KEY_B64; rename that line and re-encrypt)"
+    else
+        missing="${missing} CHRYSALIS_UPDATE_KEY_B64(absent)"
     fi
-done
-# Trim the leading space for the count.
-_update_key_count=$(printf '%s' "$_update_key_found" | wc -w | tr -d ' ')
-case "$_update_key_count" in
-    1) : ;;
-    0) missing="${missing} CHRYSALIS_UPDATE_KEY_B64(absent — or the LOCUS_UPDATE_KEY_B64 alias)" ;;
-    *) missing="${missing} UPDATE_KEY(ambiguous: both CHRYSALIS_UPDATE_KEY_B64 and LOCUS_UPDATE_KEY_B64 present)" ;;
-esac
+fi
+# BOTH SPELLINGS IS STILL FATAL, and it is the ambiguity, not the alias, that
+# makes it so: the LAST definition wins and which one that is depends on file
+# order, so a shadowed key would ship silently. Retiring the alias does not
+# retire this hazard — a half-migrated file (new line added, old line left) is
+# exactly how it would appear.
+if grep -qE '^CHRYSALIS_UPDATE_KEY_B64=' "$IN_FILE" 2>/dev/null \
+        && grep -qE '^LOCUS_UPDATE_KEY_B64=' "$IN_FILE" 2>/dev/null; then
+    missing="${missing} UPDATE_KEY(ambiguous: both CHRYSALIS_UPDATE_KEY_B64 and the retired LOCUS_UPDATE_KEY_B64 are present)"
+fi
 
 for var in $REQUIRED_VARS; do
     line="$(grep -E "^${var}=" "$IN_FILE" 2>/dev/null | tail -n1 || true)"

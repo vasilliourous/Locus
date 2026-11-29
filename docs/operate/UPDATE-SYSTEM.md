@@ -118,7 +118,8 @@ bare Mach-O found under the *pre-fix* name still raises.
 Retirement is one event, not four: when no build older than the first
 `chrysalis-*` release can still be offered an update, drop `LEGACY_PLATFORMS`, the
 legacy installer template, both CI staging steps and the register rows together.
-`check-consistency.sh` §1c/§1e and `contract-snapshot.py` refuse a half-removal.
+`check-consistency.sh` §1c (the macOS zip pair), §1 (the Windows installer pair) and
+`contract-snapshot.py` (`legacy_artifacts`) refuse a half-removal.
 
 ### There is no rollout percentage
 

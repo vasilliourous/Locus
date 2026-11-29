@@ -187,13 +187,24 @@ routerAdd("POST", "/api/activate", function(e) {
     // `tier`, `released_at`) deliberately do NOT go through it. They are columns
     // every deployed hub has had since the first seed; if one were ever absent,
     // writing it and having it dropped should be a loud problem, not a quiet skip.
+    // PocketBase 0.22 exposes the field list as `collection.schema`, with
+    // `getFieldByName`. (0.23 renamed it to `collection.fields` / `getByName`.)
+    // Reading only one name yields `undefined` on the other, the call THROWS, the
+    // catch below returns false, and the helper writes NOTHING --- silently. That
+    // was true on the deployed 0.22.21 hub until 2026-11-29: `codes.release`
+    // recorded its audit row and cleared `activated_at`, but `force_state`,
+    // `evict_requested_at` and `override_id` were never written, so no device was
+    // ever evicted and the probe never saw an override. Ask BOTH shapes, so the
+    // next version bump cannot silently re-break every field this helper writes.
     function setIfPresent(record, name, value) {
         try {
-            // `getByName` returns null when the field is absent — it does not
-            // throw (verified: models/schema/schema.go). The try/catch is for a
-            // record whose collection could not be resolved at all, which is a
-            // different failure and must not be mistaken for "column missing".
-            if (record.collection().fields.getByName(name)) {
+            var coll = record.collection();
+            var holder = coll && (coll.schema || coll.fields);
+            if (!holder) return false;
+            var field = typeof holder.getFieldByName === "function"
+                ? holder.getFieldByName(name)
+                : (typeof holder.getByName === "function" ? holder.getByName(name) : null);
+            if (field) {
                 record.set(name, value);
                 return true;
             }
@@ -487,7 +498,13 @@ routerAdd("POST", "/api/activate", function(e) {
         // The helper makes that visible instead of silent. See it for the source
         // verification, and note the entitlement write below is unaffected either
         // way: `activated_at` is a real column and always reaches the UPDATE.
-        if (!rec.get("first_seen_at")) {
+        // `rec.get()` on an EMPTY date field returns a zero-value OBJECT that is
+        // TRUTHY in goja while serialising to "". So `!rec.get("first_seen_at")`
+        // was false for a brand-new code and this block NEVER ran: 0 of 12 codes
+        // on the live hub had `first_seen_at`, which is what made the probe's
+        // machine gate answer the opaque 404 to every caller. Found live
+        // 2026-11-29. `getString()` returns "" for the zero value.
+        if (!rec.getString("first_seen_at").trim()) {
             setIfPresent(rec, "first_seen_at", new Date().toISOString());
             // Truncated, like every other fingerprint this hub stores. It is
             // corroboration for an operator, not a device index: nothing reads

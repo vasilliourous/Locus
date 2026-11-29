@@ -5,6 +5,7 @@ audience:    human-operator
 status:      design-record
 authoritative-for: what is still undecided
 verified-against: docs/reference/DEVICE-IDENTITY.md, docs/reference/FIXES.md
+authoritative-superseded-by: docs/operate/LOOSE-ENDS.md (LE-204…LE-208)
 ```
 
 > What is still undecided, and what cannot be resolved without real hardware or

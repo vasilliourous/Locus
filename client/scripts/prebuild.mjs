@@ -1015,8 +1015,36 @@ async function resolveServiceBundle() {
 
       await fsp.copyFile(extractedFile, targetPath)
       if (platform !== 'win32') await fsp.chmod(targetPath, 0o755)
+      // ── VERIFY ON ARRIVAL, NOT ON THE NEXT BUILD ──
+      //
+      // The three helpers below are pinned per platform in `sidecar.lock.json`,
+      // but only the "already on disk" branch compared against that pin: a fresh
+      // extraction RECORDED its hash with `updateHashCache` and moved on, so a
+      // poisoned archive was accepted by the build that fetched it and caught
+      // only by a later one. The archive itself is not pinned (it is a
+      // third-party release asset), which is exactly why its OUTPUT must be —
+      // `assertPinned` makes the download path fail closed instead of one build
+      // late. A mismatch throws before anything is bundled.
+      const extractedPin = lockedSidecarHash(targetFile)
+      if (!extractedPin) {
+        // NOT a silent pass. Only linux has an entry in the lock today, so on
+        // macOS/Windows this check has nothing to compare against and
+        // `assertPinned` would return without a word -- a guard that cannot fail
+        // reading exactly like one that passed. Say which platform is unpinned.
+        log_warn(
+          `service helper "${targetFile}" has NO pin in sidecar.lock.json for this ` +
+            `platform, so the extracted bytes are recorded but not verified. ` +
+            `Add the entry with \`python3 server/scripts/sidecar-lock.py --write\` ` +
+            `on a build of that platform.`,
+        )
+      }
+      await assertPinned(
+        targetPath,
+        extractedPin,
+        `service helper "${targetFile}" (extracted)`,
+      )
       await updateHashCache(targetPath)
-      log_success(`Extracted service file: ${targetFile}`)
+      log_success(`Extracted service file: ${targetFile} (matches its pin)`)
     }
 
     log_success(`service bundle finished: ${archiveFile}`)

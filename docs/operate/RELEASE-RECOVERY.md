@@ -35,9 +35,9 @@ It must exist in **three** places. The 2026-10-16 loss had only the first:
 
 | Copy | Where | Can it be read back? |
 |---|---|---|
-| CI secret | GitHub Actions `CHRYSALIS_UPDATE_KEY` (alias `LOCUS_UPDATE_KEY`) | **No** — Actions secrets are write-only, by design. No API, `gh` command or UI action returns the value. |
+| CI secret | GitHub Actions `CHRYSALIS_UPDATE_KEY` (the alias `LOCUS_UPDATE_KEY` retired 2026-11-29) | **No** — Actions secrets are write-only, by design. No API, `gh` command or UI action returns the value. |
 | Offline | `~/.chrysalis-secrets/chrysalis_update.key` (outside the repo), plus a password-manager copy | Yes |
-| Encrypted, in-repo | `LOCUS_UPDATE_KEY_B64` in `server/secrets.env.age` | Yes, with the bundle passphrase |
+| Encrypted, in-repo | `CHRYSALIS_UPDATE_KEY_B64` in `server/secrets.env.age` | Yes, with the bundle passphrase |
 
 The working copy is generated into the **repo root's** `.chrysalis-keys/`, which is
 gitignored (verified with `git check-ignore -v .chrysalis-keys/chrysalis_update.key`).

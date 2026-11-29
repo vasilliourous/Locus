@@ -1,0 +1,24 @@
+{
+  "enforcement_version": 4,
+  "expires_at": "2026-12-29 00:21:01.140Z",
+  "free_allowance_mb": 1024,
+  "free_throttle_mbps": 25,
+  "hub_alias": "https://hub2.example.org",
+  "server_config": {
+    "method": "2022-blake3-aes-256-gcm",
+    "password": "FIXTURE-REDACTED",
+    "server": "hub.example.org",
+    "server_port": 8445,
+    "uot_port": 8446
+  },
+  "server_time": "2026-11-29T00:21:01.151Z",
+  "status": "ok",
+  "tier": "strike",
+  "udp_relay": true,
+  "update_available": "3.5.3",
+  "update_linux": "https://hub.example.org/updates/3.5.3/chrysalis-linux-amd64",
+  "update_macos_arm": "https://hub.example.org/updates/3.5.3/chrysalis-darwin-arm64.app.tar.gz",
+  "update_macos_intel": "https://hub.example.org/updates/3.5.3/chrysalis-darwin-amd64.app.tar.gz",
+  "update_url": "https://hub.example.org/updates/3.5.3/",
+  "update_windows": "https://hub.example.org/updates/3.5.3/installer-Chrysalis_3.5.3_x64-setup.exe"
+}

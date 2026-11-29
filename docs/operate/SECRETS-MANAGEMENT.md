@@ -33,7 +33,7 @@ The Chrysalis server needs several credentials to run:
 The bundle also carries one **non-credential** on the same terms: a base64 copy of
 the update signing key, added 2026-10-16 — see the FAQ. Its **entry name is
 either-of**: `CHRYSALIS_UPDATE_KEY_B64` is the name to use, and
-`LOCUS_UPDATE_KEY_B64` is what every bundle written before 2026-11-25 contains.
+`CHRYSALIS_UPDATE_KEY_B64` is the name the bundle carries since the 2026-11-29 re-encrypt; `LOCUS_UPDATE_KEY_B64` was what bundles before 2026-11-25 contained, and both scripts now REFUSE it.
 
 > **The signing key is the ONE entry that is not a fixed name in
 > `REQUIRED_VARS`.** Every row above is a literal in that list, because a bundle
@@ -175,7 +175,7 @@ anything you cannot regenerate. Every secret lives in `server/secrets.env.age`.
 | `.chrysalis-keys/chrysalis_update.key` | Cache of the update-signing key, extracted per session | Harmless — re-extract from the bundle |
 | `.secrets.env` | A plaintext working copy during an edit | **Should not exist.** The flow is decrypt → edit → re-encrypt → `shred -u` |
 
-The update-signing key is stored in the bundle as `LOCUS_UPDATE_KEY_B64`
+The update-signing key is stored in the bundle as `CHRYSALIS_UPDATE_KEY_B64`
 (and as the `CHRYSALIS_UPDATE_KEY` Actions secret for CI — alias
 `LOCUS_UPDATE_KEY` — which is write-only and
 therefore not a backup). `.chrysalis-keys/` is emptied after each signing session

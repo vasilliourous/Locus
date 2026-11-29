@@ -20,7 +20,9 @@ import { useVisibility } from './use-visibility'
  * having ever run. This is the *display* half; the enforcement half is
  * `subscription_allows_connect`.
  */
-export const subscriptionQueryKey = ['chrysalisSubscription'] as const
+// Local: read by the `useQuery` below and by nothing else. Exporting it
+// advertised a cache key no other module may reuse without invalidating this one.
+const subscriptionQueryKey = ['chrysalisSubscription'] as const
 
 /**
  * How often to re-read the subscription.

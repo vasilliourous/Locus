@@ -109,7 +109,9 @@ if (n > 0) {
   await boxes.first().check()
   await p.waitForTimeout(300)
   check('ticking a row reveals the bulk bar', (await p.locator('.bulkbar').count()) === 1)
-  await p.locator('.bulkbar button').filter({ hasText: 'Clear' }).click()
+  // Exact match: the bulk bar now also carries "Clear expiry" (Q2), so a
+  // substring filter resolves to two buttons.
+  await p.locator('.bulkbar button').filter({ hasText: /^Clear$/ }).click()
 } else {
   check('ticking a row reveals the bulk bar', false, 'no selectable rows')
 }

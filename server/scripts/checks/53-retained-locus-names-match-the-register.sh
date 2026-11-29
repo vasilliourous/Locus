@@ -122,7 +122,10 @@ CHECKS = [
     # satisfied by the explanatory COMMENT above it — which is how the first draft
     # of this row passed against the very defect it exists to catch.
     ("LOCUS_UPDATE_KEY_B64",     "server/scripts/secrets-encrypt.sh",          "REQUIRED_VARS"),
-    ("LOCUS_UPDATE_KEY",         ".github/workflows/client.yml",              "LOCUS_UPDATE_KEY"),
+    # RETIRED 2026-11-29: the Actions secret alias left this workflow when the
+    # bundle was re-encrypted. `CHRYSALIS_UPDATE_KEY` is the only name it reads.
+    # Asserted in the RETIRED block below (must be ABSENT), which is stronger
+    # than the retained row it replaces: a reappearing alias now fails.
     ("vasilliourous/Locus",      "server/scripts/fetch-release.py",           "vasilliourous/Locus"),
 
     # ── Retired spellings: the `chrysalis` form must be what is READ/WRITTEN ──
@@ -213,21 +216,31 @@ for anchor, path, literal in CHECKS:
         # both present — because "last definition wins" is how a shadowed key
         # ships silently. Each half is asserted separately so deleting either one
         # fails, which is the failure mode the old row existed to prevent.
+        # 2026-11-29: the ALIAS WAS RETIRED. The either-of shape above was
+        # correct while the committed ciphertext still carried the old spelling;
+        # the bundle was re-encrypted under the current name, so the property
+        # flips. The assertion stays a PROPERTY, and it is now the stricter one:
+        # the current name must be the one demanded, the retired alias must be
+        # REFUSED rather than accepted, and the both-present ambiguity must
+        # still be fatal (a half-migrated file is how a shadowed key would ship).
+        # Each half is asserted separately so deleting any one of them fails.
         block = required_vars_block(body)
         if block is None:
             print("BAD\t%s has no REQUIRED_VARS list - the encrypt form check cannot be located" % path)
         elif "LOCUS_UPDATE_KEY_B64" in block:
-            print("BAD\t%s lists LOCUS_UPDATE_KEY_B64 in REQUIRED_VARS again." % path)
-            print("BAD\t  The key name is either-of (bundle-dependent), so a required")
-            print("BAD\t  literal refuses every bundle of the other generation.")
-        elif "CHRYSALIS_UPDATE_KEY_B64" not in body or "LOCUS_UPDATE_KEY_B64" not in body:
-            print("BAD\t%s does not accept BOTH signing-key spellings." % path)
-            print("BAD\t  Each bundle carries exactly one, so both must be readable.")
+            print("BAD\t%s lists the RETIRED alias LOCUS_UPDATE_KEY_B64 in REQUIRED_VARS." % path)
+            print("BAD\t  The bundle was re-encrypted under the current name on 2026-11-29.")
+        elif "CHRYSALIS_UPDATE_KEY_B64" not in body:
+            print("BAD\t%s does not demand CHRYSALIS_UPDATE_KEY_B64." % path)
+            print("BAD\t  Every bundle written since 2026-11-29 carries that name.")
+        elif "RETIRED alias LOCUS_UPDATE_KEY_B64" not in body:
+            print("BAD\t%s does not REFUSE a bundle still carrying the retired alias." % path)
+            print("BAD\t  Accepting it would keep a retired spelling load-bearing.")
         elif "ambiguous" not in body:
             print("BAD\t%s does not refuse a bundle carrying BOTH spellings." % path)
             print("BAD\t  The last definition wins, so a shadowed key would ship.")
         else:
-            print("OK\t%s - either-of signing-key check present (both spellings, ambiguity refused)" % path)
+            print("OK\t%s - signing key demanded by current name, retired alias refused, ambiguity refused" % path)
         continue
     if literal not in body:
         print("BAD\t%s no longer contains `%s`." % (path, literal))
@@ -237,6 +250,39 @@ for anchor, path, literal in CHECKS:
         print("BAD\t  docs/reference/NAME-MIGRATION.md in the SAME change.")
     else:
         print("OK\t%s - `%s` present" % (path, literal))
+
+# ── RETIRED names: they must be GONE, and staying gone is the assertion ──
+#
+# A retained row above says "this name must still be here". This block is its
+# inverse and it exists because a retirement is only done when nothing can
+# resurrect it: the danger is not that someone forgets to delete a line, it is
+# that someone re-adds a REFERENCE to a secret nothing maintains, and the build
+# then signs with a key whose provenance no longer exists.
+#
+# Only the LIVE reference is banned, not the word: the workflow's own comment
+# explains why the alias was retired, and banning the word would force the
+# explanation out of the file. So the pattern matches `secrets.NAME` and an
+# `env:`-level `NAME:` key, which are the two shapes that make a secret live.
+RETIRED_SECRET_REFS = [
+    ("LOCUS_UPDATE_KEY", ".github/workflows/client.yml"),
+]
+for _name, _path in RETIRED_SECRET_REFS:
+    _body = read(_path)
+    if _body is None:
+        print("BAD\t%s is missing - the retirement of `%s` cannot be checked" % (_path, _name))
+        continue
+    _live = re.search(
+        r'\$\{\{\s*secrets\.' + _name + r'\s*\}\}|^\s*' + _name + r'\s*:',
+        _body,
+        re.M,
+    )
+    if _live:
+        print("BAD\t%s references the RETIRED secret `%s` again." % (_path, _name))
+        print("BAD\t  It was retired 2026-11-29 when the bundle was re-encrypted.")
+        print("BAD\t  A reference to a name nothing maintains signs with a key")
+        print("BAD\t  whose provenance no longer exists.")
+    else:
+        print("OK\t%s - retired secret `%s` has no live reference" % (_path, _name))
 
 # ── The passphrase fallback, as a class rather than four rows ──
 #

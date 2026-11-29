@@ -77,7 +77,7 @@ deliberately, because an unsigned installer reaches nobody.
 
 ```sh
 cd client
-pnpm release-version X.Y.Z          # writes ALL FIVE version sites
+pnpm release-version X.Y.Z          # writes every site in [client.version_sites]
 git add -A && git commit -m "chore(release): X.Y.Z"
 git tag -a vX.Y.Z -m "Chrysalis client vX.Y.Z"
 git push origin main

@@ -222,9 +222,24 @@ routerAdd("POST", "/api/admin/console", function(e) {
     // `suspended` itself does NOT go through this: it decides whether a device is
     // cut off, it exists on every deployed hub, and if it were ever missing that
     // should be loud.
+    // PocketBase 0.22 exposes the field list as `collection.schema`, with
+    // `getFieldByName`. (0.23 renamed it to `collection.fields` / `getByName`.)
+    // Reading only one name yields `undefined` on the other, the call THROWS, the
+    // catch below returns false, and the helper writes NOTHING --- silently. That
+    // was true on the deployed 0.22.21 hub until 2026-11-29: `codes.release`
+    // recorded its audit row and cleared `activated_at`, but `force_state`,
+    // `evict_requested_at` and `override_id` were never written, so no device was
+    // ever evicted and the probe never saw an override. Ask BOTH shapes, so the
+    // next version bump cannot silently re-break every field this helper writes.
     function setIfPresent(record, name, value) {
         try {
-            if (record.collection().fields.getByName(name)) {
+            var coll = record.collection();
+            var holder = coll && (coll.schema || coll.fields);
+            if (!holder) return false;
+            var field = typeof holder.getFieldByName === "function"
+                ? holder.getFieldByName(name)
+                : (typeof holder.getByName === "function" ? holder.getByName(name) : null);
+            if (field) {
                 record.set(name, value);
                 return true;
             }
@@ -543,6 +558,14 @@ routerAdd("POST", "/api/admin/console", function(e) {
             // Codes with NO expiry never appear in a window, which is correct:
             // a permanent code has nothing to renew.
             var windowDays = Number(body.expiring_within_days);
+            // 0/absent = no window. A NEGATIVE value was documented here as
+            // "refused" since the filter was written, but the code treated it as
+            // absent and listed everything -- a comment asserting behaviour the
+            // code did not have (same class as a lying label). Found live
+            // 2026-11-29. The refusal the comment promised is now real.
+            if (isFinite(windowDays) && windowDays < 0) {
+                return bad(400, "expiring_within_days must not be negative (0 or absent = no window)");
+            }
             var useWindow = isFinite(windowDays) && windowDays > 0;
             if (useWindow && windowDays > 3650) {
                 return bad(400, "expiring_within_days must be 3650 (10 years) or less");
@@ -763,6 +786,14 @@ routerAdd("POST", "/api/admin/console", function(e) {
                     // value into a definite state is the exact defect this whole
                     // change removes; it must not be reintroduced here.
                     last_seen_at: rec.getString("last_seen_at") || "",
+                    // ── S1: probe capability, three states, passed through raw ──
+                    //
+                    // "" is the ordinary case for every build that predates S1
+                    // and must render as UNKNOWN, never as unsupported. The
+                    // string is passed through unjudged so the console owns the
+                    // mapping in ONE place (`model.ts: probeSupportOf`), the same
+                    // rule the liveness axis follows.
+                    probe_support: rec.getString("probe_support") || "",
                     // ── The OVERRIDE, which is not a second status ──
                     //
                     // Passed through RAW and unjudged, like `last_seen_at`: the
@@ -987,7 +1018,15 @@ routerAdd("POST", "/api/admin/console", function(e) {
         // codes.generate
         // ─────────────────────────────────────────────────────────────
         if (action === "codes.generate") {
-            var count = parseInt(body.count || "1", 10);
+            // `body.count || "1"` treated a request for ZERO codes as "absent" and
+            // minted one instead: `0 || "1"` is "1" in JS, so the `count < 1` guard
+            // below never saw the 0. Found live 2026-11-29 -- asking for 0 codes
+            // produced an unlabelled, sellable code. Distinguish absent from 0
+            // explicitly, which is the same falsy-zero trap as
+            // `!rec.get("first_seen_at")` in activation.pb.js.
+            var countRaw = (body.count === undefined || body.count === null || body.count === "")
+                ? "1" : body.count;
+            var count = parseInt(countRaw, 10);
             if (isNaN(count) || count < 1 || count > 500) return bad(400, "count must be between 1 and 500");
             var tier = String(body.tier || "").trim();
             if (!tier) return bad(400, "tier is required");
@@ -1074,7 +1113,16 @@ routerAdd("POST", "/api/admin/console", function(e) {
             $app.dao().saveRecord(recS);
             logEvent(target, wantSuspend ? "suspended" : "unsuspended",
                      String(body.reason || ""), "");
-            var replyS = ok({code: target, suspended: wantSuspend});
+            // BUILD THE PAYLOAD, THEN SERIALISE IT ONCE.
+            //
+            // `ok()` returns the ALREADY-SERIALISED response (`e.json(200, …)`), so
+            // assigning a field to its return value writes after the body has gone
+            // out and makes PocketBase serialise the mutated response a second
+            // time — appending `{"message":"Cannot convert undefined or null to
+            // object"}` to a 200. The console's JSON.parse then fails and shows an
+            // error for an action that SUCCEEDED. Found live 2026-11-29 on the
+            // release path; the same shape was here.
+            var payloadS = {code: target, suspended: wantSuspend};
             // ── Unsuspend does NOT clear an override, and must say so ──
             //
             // `suspended` and the override are independent: a code can be
@@ -1086,10 +1134,10 @@ routerAdd("POST", "/api/admin/console", function(e) {
             // of clearing, because silently clearing would undo a release nobody
             // asked to undo.
             if (!wantSuspend && String(recS.get("evict_requested_at") || "")) {
-                replyS.warning = "This code is still released by override, so the device "
+                payloadS.warning = "This code is still released by override, so the device "
                     + "will be refused again at its next check-in. Use codes.reactivate to undo the release.";
             }
-            return replyS;
+            return ok(payloadS);
         }
 
         // ─────────────────────────────────────────────────────────────
@@ -1391,7 +1439,11 @@ routerAdd("POST", "/api/admin/console", function(e) {
 
             logEvent(targetU, willEvict ? "released+evicted" : "released", auditReason, prevAt.substring(0, 16));
 
-            var reply = ok({
+            // Built first, serialised ONCE via `ok()` at the end — see the note on
+            // `payloadS` above for why mutating `ok()`'s return value breaks the
+            // body whenever `willEvict` is true (which is every release of a live
+            // device, i.e. the exact case the feature exists for).
+            var payload = {
                 code: targetU,
                 // The key is KEPT for the console, which has rendered it since
                 // before this change; it carries the redemption time because no
@@ -1402,12 +1454,12 @@ routerAdd("POST", "/api/admin/console", function(e) {
                 outcome: willEvict ? "applied_with_eviction" : "applied",
                 override_id: ovId,
                 consequences: consequences
-            });
+            };
             if (willEvict) {
-                reply.note = "The device is cut off at its next heartbeat (within about five "
+                payload.note = "The device is cut off at its next heartbeat (within about five "
                     + "minutes while connected). Use codes.reactivate to undo this.";
             }
-            return reply;
+            return ok(payload);
         }
 
         // ─────────────────────────────────────────────────────────────
@@ -1826,7 +1878,32 @@ routerAdd("POST", "/api/admin/console", function(e) {
             var recE = null;
             try { recE = $app.dao().findFirstRecordByData("codes", "code", targetE); } catch (nf4) { recE = null; }
             if (!recE) return bad(404, "Code not found");
+            // ── The date is VALIDATED, not stored on trust ──
+            //
+            // This accepted any non-empty string. The console only ever sends
+            // `<date>T00:00:00.000Z` or "", so no operator path reached the gap —
+            // but a script could store "next tuesday" or a truncated string, and
+            // the value is read by THREE layers that would each read it
+            // differently: the heartbeat treats an unparseable date as "no
+            // expiry" (the safe default, so a student is never locked out on a
+            // garbled value), `codes.list` reports `days_remaining: null`, and the
+            // client's `expiry::parse` returns `Unknown`. The result is a code
+            // whose expiry silently does not exist while the console shows a date
+            // the operator typed. Refusing the write keeps one meaning per concept
+            // (R14) instead of storing a value the whole chain has to second-guess.
+            //
+            // Empty stays legal: "" is the documented "never expires".
             var when = String(body.expires_at || "").trim();
+            if (when) {
+                var parsedWhen = parsePBDate(when);
+                if (isNaN(parsedWhen) || parsedWhen <= 0) {
+                    return bad(400, "expires_at must be a parseable date (or empty for never)");
+                }
+                // Re-emit the canonical PocketBase form, so the stored value is
+                // the same shape activation and renew write — one dialect, not
+                // whatever the caller happened to send.
+                when = new Date(parsedWhen).toISOString();
+            }
             recE.set("expires_at", when ? when : null);
             $app.dao().saveRecord(recE);
             logEvent(targetE, "expiry-changed", when || "(cleared)", "");

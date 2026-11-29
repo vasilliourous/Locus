@@ -278,15 +278,15 @@ says, edit the rows under that screen's heading.
 | `settings.feedback.errors.sysproxy.systemCallFailed` | The system proxy change did not go through. This is usually temporary, so try again. | src/services/notice-service.ts:89 |
 | `settings.feedback.notifications.clash.changeFailed` | Failed to change core | src/pages/_layout/utils/notification-handlers.ts:143<br>src/services/notice-service.ts:64 |
 | `settings.feedback.notifications.clash.changeSuccess` | Core changed successfully | src/pages/_layout/utils/notification-handlers.ts:138 |
-| `settings.feedback.notifications.clash.restartSuccess` | Clash Core Restarted | src/hooks/use-service-installer.ts:34 |
-| `settings.feedback.notifications.clashService.installSuccess` | Service Installed Successfully | src/hooks/use-service-installer.ts:28 |
-| `settings.feedback.notifications.clashService.uninstallSuccess` | Service Uninstalled Successfully | src/hooks/use-service-uninstaller.ts:25 |
+| `settings.feedback.notifications.clash.restartSuccess` | Clash Core Restarted | — |
+| `settings.feedback.notifications.clashService.installSuccess` | Service Installed Successfully | — |
+| `settings.feedback.notifications.clashService.uninstallSuccess` | Service Uninstalled Successfully | — |
 | `settings.feedback.notifications.updater.withClashProxyFailed` | Update failed even with Clash proxy | src/pages/_layout/utils/notification-handlers.ts:92 |
 | `settings.feedback.notifications.updater.withClashProxySuccess` | Update with Clash proxy successfully | src/pages/_layout/utils/notification-handlers.ts:87 |
 | `settings.modals.clashPort.messages.automaticFallback` | Port {{oldPort}} was in use, so this session runs on {{newPort}}. Your setting is unchanged and {{oldPort}} is retried on the next start. | src/pages/_layout/utils/notification-handlers.ts:148 |
 | `settings.modals.clashPort.messages.automaticFallbackFailed` | Automatic mixed proxy port fallback failed: {{error}} | src/pages/_layout/utils/notification-handlers.ts:155 |
-| `settings.modals.clashPort.messages.portTooHigh` | The port must be 65535 or lower | src/hooks/use-clash.ts:56 |
-| `settings.modals.clashPort.messages.portTooLow` | The port must be 1000 or higher | src/hooks/use-clash.ts:51 |
+| `settings.modals.clashPort.messages.portTooHigh` | The port must be 65535 or lower | src/hooks/use-clash.ts:45 |
+| `settings.modals.clashPort.messages.portTooLow` | The port must be 1000 or higher | src/hooks/use-clash.ts:40 |
 | `settings.modals.dns.protection.autoDisabled` | DNS Overwrite was disabled to preserve the custom DNS settings in the current subscription. | src/pages/_layout/utils/notification-handlers.ts:44 |
 | `settings.sections.proxyControl.actions.installService` | Install Service | src/components/layout/service-migration-dialog.tsx:144<br>src/components/layout/sysproxy-privilege-dialog.tsx:145 |
 | `settings.sections.proxyControl.actions.switchToServiceMode` | Switch to service mode | src/components/layout/sysproxy-privilege-dialog.tsx:146 |
@@ -296,9 +296,9 @@ says, edit the rows under that screen's heading.
 | `settings.sections.system.fields.autoLaunch` | Auto Launch | src/pages/account.tsx:604 |
 | `settings.sections.system.notifications.tunMode.autoDisabled` | TUN Mode automatically disabled due to service unavailable | src/pages/_layout/utils/notification-handlers.ts:69 |
 | `settings.sections.system.notifications.tunMode.autoDisableFailed` | Failed to disable TUN Mode automatically | src/pages/_layout/utils/notification-handlers.ts:73 |
-| `settings.statuses.clash.restarting` | Restarting Core... | src/hooks/use-service-installer.ts:33 |
-| `settings.statuses.clashService.installing` | Installing Service... | src/hooks/use-service-installer.ts:27 |
-| `settings.statuses.clashService.uninstalling` | Uninstalling Service... | src/hooks/use-service-uninstaller.ts:21 |
+| `settings.statuses.clash.restarting` | Restarting Core... | — |
+| `settings.statuses.clashService.installing` | Installing Service... | — |
+| `settings.statuses.clashService.uninstalling` | Uninstalling Service... | — |
 | `shared.feedback.notices.prefixedRaw` | {{prefix}} {{message}} | src/components/layout/notice-manager.tsx:136<br>src/services/notice-service.ts:353 |
 | `shared.feedback.notices.raw` | {{message}} | src/components/layout/notice-manager.tsx:137<br>src/services/notice-service.ts:255 |
 | `shared.feedback.notifications.common.copySuccess` | Copy Success | src/components/layout/notice-manager.tsx:177 |

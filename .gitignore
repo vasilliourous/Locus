@@ -216,6 +216,10 @@ clash-verge-*.yaml
 
 # Local agent-runner config (whale). Never part of the project.
 .whale/
+# The same runner's per-workspace state (pastes, session state). Ignored for the
+# same reason as `.whale/`: it is tooling state that happens to materialise in the
+# checkout, not a project input.
+.codewhale/
 
 # The PRE-MIGRATION repository, moved alongside this one so its history (and the
 # original signing key) can be read from it. It is a separate git repository —

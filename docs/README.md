@@ -50,6 +50,7 @@ bulk-delete `codes` or `code_events`; revoke with Suspend, move with Unbind.*
 | [`state.toml`](state.toml) | data | The derived facts (version, domain, console path, platform list) as **data**, each with a `source` and `provenance`. Guard-enforced by §9. |
 | [`operate/CLAIMS.md`](operate/CLAIMS.md) | live | **Read before writing any fact.** The two claim classes, the decision procedure, and the dated register of world claims (§5). |
 | [`CONTEXT.md`](CONTEXT.md) | live | **Orientation in one page:** the product, the glossary, the repo layout, the legacy-name rule (`myvpn`/`Locus` names that stay), the pitfalls index. |
+| [`operate/LOOSE-ENDS.md`](operate/LOOSE-ENDS.md) | live | **The single ledger of loose ends** — one row per item, who owns it, and whether a decision is needed. Prior open-items docs point here. |
 | [`reference/STILL-OPEN.md`](reference/STILL-OPEN.md) | live | What is unfinished or unvalidated, and what was deliberately left alone. |
 
 ## Operate the hub — `docs/operate/`
@@ -154,6 +155,8 @@ that the client keeps in a machine store —
 | [`business/redesign/implementation/05-not-yet-true.md`](business/redesign/implementation/05-not-yet-true.md) | design-record | **What is not yet true** — the largest unverified surface in the repo. |
 | [`business/redesign/implementation/06-verification.md`](business/redesign/implementation/06-verification.md) | design-record | Verification — the commands, and what each one proves. |
 | [`business/redesign/implementation/07-console-operability-report.md`](business/redesign/implementation/07-console-operability-report.md) | design-record | **Console operability audit** — R1–R11 / I1–I9, measured, with the seams and the one blocked acceptance test. |
+| [`business/redesign/implementation/08-stage3-repo-wide-operability.md`](business/redesign/implementation/08-stage3-repo-wide-operability.md) | design-record | **Stage 3 repo-wide audit** — claim audit, R12–R19, guard meta-audit, semantics tables, deploy parity. |
+| [`business/redesign/implementation/09-live-test-2026-11-29.md`](business/redesign/implementation/09-live-test-2026-11-29.md) | design-record | **Live test on the hub** — three defects found and fixed on the running system, and what was deployed. |
 | [`business/redesign/archive/`](business/redesign/archive/) | retired | Device binding: the design that was **removed, not shipped**. Folder carries the status. |
 
 ## The client's own documents — `client/docs/`

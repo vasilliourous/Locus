@@ -111,7 +111,8 @@ resolves both, and one release carries the change.
 
 | Deprecated alias, still served | Where | Why it cannot be deleted yet | Retires when |
 |---|---|---|---|
-| `locus-linux-amd64`<br>`locus-windows-amd64.exe`<br>`locus-darwin-amd64`<br>`locus-darwin-arm64` | `server/scripts/fetch-release.py` (`LEGACY_PLATFORMS`); `server/scripts/publish-release.sh` (`WINDOWS_INSTALLER_LEGACY`); `.github/workflows/client.yml` (the DEPRECATED ALIAS staging steps) | Every build older than this release resolves these exact names. Deleting them makes a parked fleet unable to fetch the update that would move it, and the failure is `file not found` — no error on the client, no signal on the hub. | No build older than the first `chrysalis-*` release can still be offered an update. Then drop `LEGACY_PLATFORMS`, the legacy installer template, both CI staging steps, and these rows — together. `check-consistency.sh` §1c/§1e and `contract-snapshot.py` (`legacy_artifacts`) refuse a half-removal, which is the state that is actually dangerous. |
+| `locus-linux-amd64`<br>`locus-windows-amd64.exe`<br>`locus-darwin-amd64`<br>`locus-darwin-arm64` | `server/scripts/fetch-release.py` (`LEGACY_PLATFORMS`); `server/scripts/publish-release.sh` (`WINDOWS_INSTALLER_LEGACY`); `.github/workflows/client.yml` (the DEPRECATED ALIAS staging steps) | Every build older than this release resolves these exact names. Deleting them makes a parked fleet unable to fetch the update that would move it, and the failure is `file not found` — no error on the client, no signal on the hub. | No build older than the first `chrysalis-*` release can still be offered an update. Then drop `LEGACY_PLATFORMS`, the legacy installer template, both CI staging steps, and these rows — together. `check-consistency.sh` §1c (the macOS zip pair) and §1 (the Windows installer pair) plus
+`contract-snapshot.py` (`legacy_artifacts`) refuse a half-removal, which is the state that is actually dangerous. |
 | `installer-Locus_<v>_x64-setup.exe`<br>`installer-Locus_<v>_<arch>.zip` | `server/scripts/fetch-release.py` (`LEGACY_INSTALLER_NAME_TEMPLATE`, `LEGACY_MACOS_ZIP_TEMPLATE`); `server/console/src/views/Releases.vue` | The Windows installer and the macOS human download, under the pre-move `productName`. The installer name is derived from `productName`, so these are **filenames** — see below — and they follow it. | With the artefact rows above. The zip is a human download and is not in any update slot; §1c keeps it that way. |
 
 The `macos_*`-key / `darwin-*`-filename asymmetry inside these names is a
@@ -127,7 +128,7 @@ hardcoded `Locus.app` in the macOS packaging steps; each now reads `APP_NAME` fr
 lesson, not the patch: a value that derives a filename must be *read*, never
 restated.
 
-§1e of `check-consistency.sh` pins `productName` against the installer name the
+§1 of `check-consistency.sh` pins `productName` against the installer name the
 hub resolves, and asserts BOTH installer templates exist, so this cannot be
 "tidied" in isolation again.
 
@@ -198,18 +199,17 @@ they are always confused, and confusing them is how a release ships unsigned.
 | `CHRYSALIS_UPDATE_KEY` | `.github/workflows/client.yml` (secrets reference) | A GitHub Actions secret. Actions secrets are **write-only**: renaming the *reference* to a secret that does not exist yields an empty string, and every signed build then fails with nothing pointing at the name. | Never under a rename — this is the name to converge on. |
 | `CHRYSALIS_UPDATE_KEY_B64` | inside `server/secrets.env.age`; `server/scripts/chrysalis-key-extract.sh`; `server/scripts/secrets-encrypt.sh` | A key name **inside the committed ciphertext**. It cannot be changed by editing a file: the bundle must be re-encrypted with `secrets-encrypt.sh` and the passphrase. | When the bundle is next re-encrypted, which is the only thing that can change it. |
 
-| Deprecated alias, still read | Where | Why it cannot be dropped | Retires when |
+| Deprecated alias, **RETIRED 2026-11-29** | Where it used to be read | Why it is now refused rather than accepted | Status |
 |---|---|---|---|
-| `LOCUS_UPDATE_KEY` | `.github/workflows/client.yml` (both the `env:` mapping and the shell fallback) | The secret itself may still be under this name on any repository that builds — including forks and fresh copies, where it must be re-created by hand. The workflow reads **both** and resolves to one variable, so neither ordering of "create the new secret" vs "land this commit" can produce an empty key. | `gh secret list` shows `CHRYSALIS_UPDATE_KEY` on every repository that builds. Then delete the alias half of the `env:` mapping. |
-| `LOCUS_UPDATE_KEY_B64` | inside the committed bundle; both scripts accept it | Every bundle written before 2026-11-25 carries this spelling, and the bundle is the key's only durable copy. | The next deliberate bundle re-encrypt (see below). |
+| `LOCUS_UPDATE_KEY` | `.github/workflows/client.yml` | `gh secret list` showed `CHRYSALIS_UPDATE_KEY` on 2026-11-29, so the alias half of the `env:` mapping was deleted. A retired secret name that still resolves is a name nothing maintains. | **Retired.** §53 asserts it has no live reference; a reappearing `secrets.LOCUS_UPDATE_KEY` fails the build. |
+| `LOCUS_UPDATE_KEY_B64` | inside the committed bundle | The bundle was decrypted, the line renamed, and re-encrypted on 2026-11-29; the extracted key was then checked byte-for-byte against the compiled `plugins.updater.pubkey` (`4DA9B48F39251CEF`). Both scripts now **refuse** a bundle still carrying the old spelling. | **Retired.** §53 asserts the encrypt script names it only as a refusal. |
 
-**How the two scripts handle the pair now.** Both *read* both names; neither
-*requires* one spelling:
+**How the two scripts handle the name now — one spelling, and two refusals.**
 
-| Script | Order | What it does with the pair |
-|---|---|---|
-| `server/scripts/chrysalis-key-extract.sh` | `CHRYSALIS_…` first, then `LOCUS_…` | Reports **which** it found. A host still on the alias gets a warning naming the re-encrypt, because otherwise the alias is load-bearing forever and nobody knows. |
-| `server/scripts/secrets-encrypt.sh` | either-of, above the `REQUIRED_VARS` loop | Requires exactly **one**, and **refuses both**: the last definition wins in a shell, so a shadowed key would otherwise encrypt cleanly and be wrong. |
+| Script | What it does |
+|---|---|
+| `server/scripts/chrysalis-key-extract.sh` | Reads `CHRYSALIS_UPDATE_KEY_B64` only. A bundle still on the alias **fails** with the re-encrypt instruction, rather than being silently accepted. |
+| `server/scripts/secrets-encrypt.sh` | Requires `CHRYSALIS_UPDATE_KEY_B64`; **refuses the alias**; and still **refuses a bundle carrying both**, because the last definition wins in a shell and a half-migrated file would otherwise encrypt silently and wrongly. |
 
 `REQUIRED_VARS` no longer lists either spelling — listing one would refuse every
 bundle of the other generation, which is the defect this whole section exists to

@@ -30,6 +30,28 @@ routerAdd("POST", "/api/heartbeat", function(e) {
         return NaN;
     }
 
+    // Same helper as admin_console.pb.js — read the note there for why BOTH field
+    // APIs are probed. On PocketBase 0.22.21 the list is `collection.schema` with
+    // `getFieldByName`; `fields` is the 0.23 name and is `undefined`, and asking
+    // only for the wrong one makes every write here silently skip.
+    function setIfPresent(record, name, value) {
+        try {
+            var coll = record.collection();
+            var holder = coll && (coll.schema || coll.fields);
+            if (!holder) return false;
+            var field = typeof holder.getFieldByName === "function"
+                ? holder.getFieldByName(name)
+                : (typeof holder.getByName === "function" ? holder.getByName(name) : null);
+            if (field) {
+                record.set(name, value);
+                return true;
+            }
+            return false;
+        } catch (noCollection) {
+            return false;
+        }
+    }
+
     try {
         var data = $apis.requestInfo(e).data;
         var code = (data.code || "").trim();
@@ -90,6 +112,23 @@ routerAdd("POST", "/api/heartbeat", function(e) {
         // operator the age of a row; it must not cost a student their access.
         try {
             record.set("last_seen_at", new Date().toISOString());
+            // ── S1: does this build support the session probe? ──
+            //
+            // A CAPABILITY FLAG with three states, stored as text so that "never
+            // reported" survives: a bool column reads as `false` when it is NULL,
+            // which would mark every client already in the field as unsupported.
+            //
+            //   probe_capable: false  -> "no"   (the build says it cannot probe)
+            //   probe_capable: true   -> "yes"
+            //   field ABSENT          -> no write; the column stays "" -> unknown
+            //
+            // The write is conditional on the KEY being present, not on its value
+            // being truthy: absence is an answer here, and the wrong one to
+            // overwrite.
+            if (Object.prototype.hasOwnProperty.call(data, "probe_capable")
+                    && typeof data.probe_capable === "boolean") {
+                setIfPresent(record, "probe_support", data.probe_capable ? "yes" : "no");
+            }
             $app.dao().saveRecord(record);
         } catch (seenErr) {
             // Deliberately swallowed. See above.

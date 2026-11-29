@@ -121,32 +121,25 @@ chmod 600 "$TMP_ENV"
 
 # ── Pull the key out, without ever echoing it ──
 #
-# TWO NAMES, CURRENT FIRST. `CHRYSALIS_UPDATE_KEY_B64` is the name this project
-# wants; `LOCUS_UPDATE_KEY_B64` is what every bundle written before 2026-11-25
-# actually contains. The order flipped on 2026-11-25 and the alias is kept,
-# deliberately, because the value lives inside a committed age ciphertext:
-# renaming the ENTRY means re-encrypting the bundle, which is an operator action
-# with the passphrase (`secrets-encrypt.sh`), not a commit.
+# ONE NAME, AND THE ALIAS IS REFUSED.
 #
-# Both spellings are therefore accepted, and which one is found is reported
-# below rather than assumed — a host running on the alias should say so, or the
-# re-encrypt that retires it never happens. See NAME-MIGRATION.md §3.3.
-key_line=$(
-    { grep -m1 '^CHRYSALIS_UPDATE_KEY_B64=' "$TMP_ENV" || grep -m1 '^LOCUS_UPDATE_KEY_B64=' "$TMP_ENV"; } \
-        || true
-)
-case "$key_line" in
-    CHRYSALIS_UPDATE_KEY_B64=*) BUNDLE_KEY_NAME="CHRYSALIS_UPDATE_KEY_B64" ;;
-    LOCUS_UPDATE_KEY_B64=*)
-        BUNDLE_KEY_NAME="LOCUS_UPDATE_KEY_B64 (DEPRECATED ALIAS — re-encrypt to migrate)"
-        warn "the bundle still stores the key as LOCUS_UPDATE_KEY_B64. It works; to retire" \
-             "the alias, run: bash server/scripts/secrets-encrypt.sh (after editing the plaintext)."
-        ;;
-    *) BUNDLE_KEY_NAME="" ;;
-esac
+# `CHRYSALIS_UPDATE_KEY_B64` is the only spelling this accepts. It read both
+# between 2026-11-25 and 2026-11-29 because the value lives inside a committed
+# age ciphertext and renaming the ENTRY needs a re-encrypt with the passphrase.
+# That re-encrypt was done on 2026-11-29, so a bundle still carrying
+# `LOCUS_UPDATE_KEY_B64` has not been migrated — and accepting it would let a
+# retired name stay the one a signature depends on. The failure names the fix.
+key_line=$(grep -m1 '^CHRYSALIS_UPDATE_KEY_B64=' "$TMP_ENV" || true)
+if [ -z "$key_line" ] && grep -q '^LOCUS_UPDATE_KEY_B64=' "$TMP_ENV" 2>/dev/null; then
+    fail "server/secrets.env.age still stores the key as the RETIRED alias LOCUS_UPDATE_KEY_B64.
+  The bundle was re-encrypted under CHRYSALIS_UPDATE_KEY_B64 on 2026-11-29; this copy
+  predates that. Decrypt it, rename the line, and re-encrypt with secrets-encrypt.sh.
+  See docs/reference/NAME-MIGRATION.md §3.3."
+fi
+BUNDLE_KEY_NAME="CHRYSALIS_UPDATE_KEY_B64"
 key_b64=$(printf '%s' "$key_line" | cut -d= -f2- || true)
 if [ -z "$key_b64" ]; then
-    fail "server/secrets.env.age has no CHRYSALIS_UPDATE_KEY_B64 (or the LOCUS_UPDATE_KEY_B64 alias).
+    fail "server/secrets.env.age has no CHRYSALIS_UPDATE_KEY_B64.
   The bundle is the key's only durable copy — restore it before signing.
   See docs/operate/RELEASE-RECOVERY.md §2."
 fi

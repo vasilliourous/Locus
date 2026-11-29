@@ -272,6 +272,27 @@ pub struct HeartbeatRequest<'a> {
     pub fingerprint: &'a str,
     /// The session token, empty when the device authenticates with a code.
     pub token: &'a str,
+    /// Whether THIS build can run the session probe (S1).
+    ///
+    /// A capability FLAG, not a version string: a version would force the hub to
+    /// carry a compatibility mapping, which is the machinery this project refuses;
+    /// the only fact an operator needs is "can this build answer the probe".
+    ///
+    /// # The three states, and why the wire carries a boolean but the column is
+    /// nullable
+    ///
+    /// A build that predates this field sends nothing, so the hub stores NOTHING
+    /// and the console renders **unknown** — explicitly not `unsupported`. That
+    /// distinction is the whole point: "older than the field" and "a build that
+    /// cannot probe" are different facts, and rendering the first as the second
+    /// would accuse a working client of a defect it does not have. Only a build
+    /// that sends `false` is reporting "I cannot probe".
+    ///
+    /// Always `true` today: every build compiled from this tree can probe. It is
+    /// sent as a field rather than hard-coded server-side so a future build that
+    /// loses the capability can say so instead of going silent.
+    #[serde(default)]
+    pub probe_capable: bool,
 }
 
 // `/api/device-recognise` — REMOVED.

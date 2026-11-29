@@ -260,7 +260,9 @@ legacy     = ["com.locus.client", "io.github.clash-verge-rev.clash-verge-rev"]
 # rather than branding: `<productName>_<v>_x64-setup.exe`, the `installer-<productName>_`
 # prefix, and `<productName>.app` inside the dmg and the `.app.tar.gz`. It moved on
 # 2026-11-25 together with every resolver, including the CI globs, which now READ it
-# from this config rather than restating it. Enforced by check-consistency.sh §1e.
+# from this config rather than restating it. Enforced by check-consistency.sh §1
+# (productName vs the installer template) and §1f (no workflow restates a
+# productName-derived filename).
 source     = "client/src-tauri/tauri.conf.json; client/src-tauri/tauri.macos.conf.json"
 provenance = "derived"
 

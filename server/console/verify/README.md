@@ -41,6 +41,9 @@ node requirements.mjs # R2–R6 + D1: probe result and last-run line, direct
                       # History/Record demoted, client build honestly unknown
 node invariants.mjs   # I1–I5: reachability, state round-trips, no clipped
                       # strings, no inert controls, label truth
+node adjacent-surfaces.mjs # LE-406: every control on Today / Renewals /
+                      # Distribution / Tiers / Releases / Maintenance, each
+                      # traced to an observable effect
 node responsiveness.mjs # I6/R9: per-action ack and reflect times, request
                       # counts, scroll retention, double-fire convergence
 ```
@@ -60,6 +63,7 @@ Screenshots land in `shots/`.
 | `visual.mjs` | Does anything overflow, clip silently, or use unreadably small type? |
 | `requirements.mjs` | Does the probe run and report, does an override change the state the panel/list show, are the deleted no-op controls really gone, and is the client's build reported as unknown rather than guessed? |
 | `invariants.mjs` | Is every property two actions away, does every state action move the badge, is anything clipped, and is every control's label true? |
+| `adjacent-surfaces.mjs` | Does every control on the six surfaces outside Codes actually do something (LE-406)? |
 | `responsiveness.mjs` | How long does each action take to acknowledge and to reflect, how many requests does it cost, does it lose scroll, and does a double-click converge? |
 
 The full 36-cell state matrix is not a browser test: it is

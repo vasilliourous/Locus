@@ -458,6 +458,52 @@ The single VPS **is** production (no sandbox). Validate on the live host, staged
 and reversible: read before write, and verify after every change. These
 techniques were hard-won here.
 
+### Proving what runs is what is committed (deploy parity)
+
+A green suite against the tree plus a stale file on the hub is the failure this
+project has had twice (a committed `release.pb.js` that was never copied, and a
+corrected fetcher the hub never took). So parity is a command, not an assumption.
+
+**Hooks and schema (read-only, changes nothing):**
+
+```bash
+bash server/scripts/deploy.sh --check
+```
+
+It prints `✓ <hook> (unchanged)` or `! <hook> would be updated` per file, plus
+`OK — every field the hooks write exists in the live schema`. A non-empty
+`! N hook change(s) pending` means the hub is running something else; the hooks
+half of a deploy (`deploy.sh --hooks`) is what closes it, and that path restarts
+PocketBase and verifies — "did it reload?" is not something an operator should
+reason about.
+
+**The same comparison by hand**, when you want one file's hash rather than the
+script's summary:
+
+```bash
+for f in server/pb_hooks/*.pb.js; do
+  b=$(basename "$f")
+  r=$(sha256sum "$f" | cut -c1-16)
+  d=$(ssh chrysalis-hub "sha256sum /opt/pocketbase/pb_hooks/$b 2>/dev/null | cut -c1-16")
+  [ "$r" = "$d" ] && echo "in-sync $b" || echo "DRIFT   $b repo=$r hub=$d"
+done
+```
+
+**The console** is not covered by `--check` (the build is slow), so it is two
+commands — the served bundle's name against a fresh build's:
+
+```bash
+(cd server/console && ./node_modules/.bin/vite build)          # prints index-<hash>.js
+curl -s https://<hub>/admin/ | grep -oE 'index-[A-Za-z0-9_-]+\.js'   # what is served
+```
+
+Equal names mean the served console was built from this tree. **Measured
+2026-11-29:** 2 hooks pending (`admin_console`, `session_probe` — the stage-3
+citation and probe fixes, not yet deployed) and 8 in sync; served
+`index-B1Z0Xm2J.js` against a build of `index-CEvSpZHZ.js`, so the console is
+stale by two stages of console work. Both are expected until a deploy runs, and
+both are what the parity check is for.
+
 **Arm a deadman switch before risky remote work.** Before any change that can
 lock you out (firewall, SSH):
 ```bash

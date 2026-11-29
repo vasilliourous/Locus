@@ -50,6 +50,16 @@ export interface CodeRow {
    */
   last_seen_at?: string
   /**
+   * S1 — can this build run the session probe? THREE states, and `''` is the
+   * ordinary one: every client that predates the flag sends nothing.
+   *
+   * `''` -> unknown, `'yes'` -> supported, `'no'` -> unsupported. The hub stores
+   * it as text precisely because a nullable bool cannot hold all three (a NULL
+   * bool reads as `false`, which would mark the whole installed fleet
+   * unsupported). `probeSupportOf` below is the only place it becomes words.
+   */
+  probe_support?: string
+  /**
    * The override, passed through raw and unjudged.
    *
    * `force_state === 'released'` is an operator's decision that outranks the
@@ -196,6 +206,41 @@ export function remainingText(row: CodeRow): string | null {
   return `${d}d`
 }
 
+/**
+ * The probe-capability status of the client that holds this code (S1).
+ *
+ * # Why `unknown` is the default and must stay distinct
+ *
+ * The owner's rule for this whole surface: absence of information must never
+ * render as a positive. A build that predates S1 sends nothing, so the hub holds
+ * `''` — and rendering that as "unsupported" would tell an operator that a
+ * perfectly working client cannot be probed, which is a claim nothing supports.
+ * All three states are therefore spelled out, and `unknown` says why.
+ */
+export type ProbeSupport = 'supported' | 'unsupported' | 'unknown'
+
+export function probeSupportOf(row: CodeRow): ProbeSupport {
+  const raw = (row.probe_support || '').trim().toLowerCase()
+  if (raw === 'yes' || raw === 'true' || raw === '1') return 'supported'
+  if (raw === 'no' || raw === 'false' || raw === '0') return 'unsupported'
+  return 'unknown'
+}
+
+/** The operator's words for it, and the reason when it is unknown. */
+export function probeSupportLabel(state: ProbeSupport): { text: string; why: string } {
+  switch (state) {
+    case 'supported':
+      return { text: 'supported', why: 'This build can run the session probe.' }
+    case 'unsupported':
+      return { text: 'not supported', why: 'This build reported that it cannot run the probe.' }
+    case 'unknown':
+      return {
+        text: 'unknown',
+        why: 'No capability report. Every build released before the flag went in sends none, so this is the normal answer for an existing install — not a fault.',
+      }
+  }
+}
+
 export function isUrgent(row: CodeRow): boolean {
   const d = row.days_remaining
   return d !== null && d !== undefined && d <= 7
@@ -219,7 +264,7 @@ export function isUrgent(row: CodeRow): boolean {
 // entitlement meaning.
 //
 // The vocabulary below is a CONTRACT with `server/pb_hooks/session_probe.pb.js`,
-// which emits the same five strings. `check-consistency.sh` §43 asserts they
+// which emits the same five strings. `check-consistency.sh` §58 asserts they
 // agree, because a string duplicated across languages with nothing enforcing
 // agreement is the incident class this repo has paid for four times
 // (docs/reference/CONTRACT.md).
