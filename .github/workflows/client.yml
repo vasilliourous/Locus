@@ -282,7 +282,7 @@ jobs:
 
       # ── Preflight: is the signing key present? ──
       #
-      # The signing step in each `build` job fails if LOCUS_UPDATE_KEY is unset,
+      # The signing step in each `build` job fails if CHRYSALIS_UPDATE_KEY is unset,
       # because an unsigned release is installable by nobody. But that step runs
       # AFTER a ~15-minute cross-platform build on four runners — so a missing
       # secret used to cost four full builds and four failures to discover.
@@ -299,29 +299,22 @@ jobs:
       - name: Check the signing key is configured
         working-directory: .
         env:
-          # DEPRECATED ALIAS — BOTH secret names are read, current first.
+          # ONE NAME. `CHRYSALIS_UPDATE_KEY` only.
           #
-          # Actions secrets are write-only: renaming a REFERENCE to a secret
-          # that has not been created yields an empty string, and every signed
-          # build then fails with no hint that the name is the problem. So the
-          # reference moves only when both names are readable — this line, which
-          # works whether the operator has created `CHRYSALIS_UPDATE_KEY` yet or
-          # not. Retire the `secrets.LOCUS_UPDATE_KEY` half once
-          # `gh secret list` shows the new name on every repository that builds
-          # (docs/operate/RELEASING.md §the signing secret).
+          # This read both names between 2026-11-25 and 2026-11-29, because
+          # Actions secrets are write-only: renaming a REFERENCE to a secret that
+          # has not been created yields an empty string, and every signed build
+          # then fails with no hint that the name is the problem. The alias was
+          # retired once `gh secret list` showed the new name — see
+          # docs/reference/NAME-MIGRATION.md §3.3. Reading a retired alias again
+          # would silently resurrect a secret nothing else maintains.
           CHRYSALIS_UPDATE_KEY: ${{ secrets.CHRYSALIS_UPDATE_KEY }}
-          LOCUS_UPDATE_KEY: ${{ secrets.LOCUS_UPDATE_KEY }}
         run: |
           set -euo pipefail
-          # CURRENT NAME FIRST, then the pre-move alias. One variable downstream,
-          # so a signing step cannot accidentally read only one of the two.
-          KEY_VALUE="${CHRYSALIS_UPDATE_KEY:-${LOCUS_UPDATE_KEY:-}}"
+          # ONE NAME, and no fallback. A retired alias that still resolves is a
+          # secret nobody maintains, so absence must be loud rather than covered.
+          KEY_VALUE="${CHRYSALIS_UPDATE_KEY:-}"
           KEY_NAME="CHRYSALIS_UPDATE_KEY"
-          if [ -z "$KEY_VALUE" ] && [ -n "${LOCUS_UPDATE_KEY:-}" ]; then
-            KEY_VALUE="$LOCUS_UPDATE_KEY"
-            KEY_NAME="LOCUS_UPDATE_KEY (DEPRECATED ALIAS — rename it; see RELEASING.md)"
-            echo "::warning::Signing with the pre-move secret name. Create CHRYSALIS_UPDATE_KEY and drop the alias."
-          fi
           if [ -z "$KEY_VALUE" ]; then
             echo "::error::No signing secret is set, so every build job would fail at signing."
             echo "::error::Set it with: gh secret set CHRYSALIS_UPDATE_KEY --repo ${GITHUB_REPOSITORY:-<owner>/<repo>} < .chrysalis-keys/chrysalis_update.key"
@@ -493,7 +486,8 @@ jobs:
           # failed `verify` at "Report the activation tunnel key" on 2026-11-23 —
           # a correct guard firing on a name that had drifted, not on a missing
           # capability. `docs/reference/NAME-MIGRATION.md` §3 keeps this class of
-          # name on purpose (the same reason `LOCUS_UPDATE_KEY` is retained): a
+          # name on purpose (the same reason `LOCUS_ACTIVATION_TUNNEL_KEY` is
+          # still spelled that way): a
           # secret's name is a handle to something outside this repo, so it is a
           # deployment contract, not a label.
           #
@@ -1463,7 +1457,7 @@ jobs:
           # `option_env!("CHRYSALIS_ACTIVATION_TUNNEL_KEY")` in
           # `chrysalis/activation_tunnel.rs`.
           #
-          # NOT presence-checked HERE, unlike LOCUS_UPDATE_KEY: on a branch build
+          # NOT presence-checked HERE, unlike CHRYSALIS_UPDATE_KEY: on a branch build
           # its absence degrades a capability (a device on a school network cannot
           # use the bootstrap tunnel) but the artifact is complete and every other
           # path works. Failing every branch build on it would make a fresh clone
@@ -2066,23 +2060,21 @@ jobs:
           # The private half of the key whose public half is compiled into the
           # app (tauri.conf.json -> plugins.updater.pubkey). See
           # client/docs/SIGNING.md for custody and rotation.
-          # DEPRECATED ALIAS — BOTH secret names are read, current first.
+          # ONE NAME. `CHRYSALIS_UPDATE_KEY` only.
           #
-          # Actions secrets are write-only: renaming a REFERENCE to a secret
-          # that has not been created yields an empty string, and every signed
-          # build then fails with no hint that the name is the problem. So the
-          # reference moves only when both names are readable — this line, which
-          # works whether the operator has created `CHRYSALIS_UPDATE_KEY` yet or
-          # not. Retire the `secrets.LOCUS_UPDATE_KEY` half once
-          # `gh secret list` shows the new name on every repository that builds
-          # (docs/operate/RELEASING.md §the signing secret).
+          # This read both names between 2026-11-25 and 2026-11-29, because
+          # Actions secrets are write-only: renaming a REFERENCE to a secret that
+          # has not been created yields an empty string, and every signed build
+          # then fails with no hint that the name is the problem. The alias was
+          # retired once `gh secret list` showed the new name — see
+          # docs/reference/NAME-MIGRATION.md §3.3. Reading a retired alias again
+          # would silently resurrect a secret nothing else maintains.
           CHRYSALIS_UPDATE_KEY: ${{ secrets.CHRYSALIS_UPDATE_KEY }}
-          LOCUS_UPDATE_KEY: ${{ secrets.LOCUS_UPDATE_KEY }}
         run: |
           set -euo pipefail
-          # Current name first, pre-move alias second — see the note on the env
-          # block above. Everything downstream reads `$SIGNING_KEY`.
-          SIGNING_KEY="${CHRYSALIS_UPDATE_KEY:-${LOCUS_UPDATE_KEY:-}}"
+          # One name (see the note on the env block above). Everything downstream
+          # reads `$SIGNING_KEY`.
+          SIGNING_KEY="${CHRYSALIS_UPDATE_KEY:-}"
           if [ -z "$SIGNING_KEY" ]; then
             echo "::error::No signing secret is set. A release without signatures cannot be installed by any client — see client/docs/SIGNING.md."
             exit 1
@@ -2413,18 +2405,16 @@ jobs:
         shell: bash
         env:
           # The same key the artifact signing step uses; see client/docs/SIGNING.md.
-          # DEPRECATED ALIAS — BOTH secret names are read, current first.
+          # ONE NAME. `CHRYSALIS_UPDATE_KEY` only.
           #
-          # Actions secrets are write-only: renaming a REFERENCE to a secret
-          # that has not been created yields an empty string, and every signed
-          # build then fails with no hint that the name is the problem. So the
-          # reference moves only when both names are readable — this line, which
-          # works whether the operator has created `CHRYSALIS_UPDATE_KEY` yet or
-          # not. Retire the `secrets.LOCUS_UPDATE_KEY` half once
-          # `gh secret list` shows the new name on every repository that builds
-          # (docs/operate/RELEASING.md §the signing secret).
+          # This read both names between 2026-11-25 and 2026-11-29, because
+          # Actions secrets are write-only: renaming a REFERENCE to a secret that
+          # has not been created yields an empty string, and every signed build
+          # then fails with no hint that the name is the problem. The alias was
+          # retired once `gh secret list` showed the new name — see
+          # docs/reference/NAME-MIGRATION.md §3.3. Reading a retired alias again
+          # would silently resurrect a secret nothing else maintains.
           CHRYSALIS_UPDATE_KEY: ${{ secrets.CHRYSALIS_UPDATE_KEY }}
-          LOCUS_UPDATE_KEY: ${{ secrets.LOCUS_UPDATE_KEY }}
         run: |
           set -euo pipefail
 
@@ -2517,13 +2507,12 @@ jobs:
           # cleans up is the kind of cross-step coupling that works until someone
           # reorders the steps.
           KEY="$RUNNER_TEMP/chrysalis-tarball.key"
-          # Current secret name first, pre-move alias second — the same resolution
-          # the earlier signing step uses, repeated here because that step's key
-          # file is deleted by the time this runs.
-          printf '%s' "${CHRYSALIS_UPDATE_KEY:-${LOCUS_UPDATE_KEY:-}}" > "$KEY"
+          # The same single name the earlier signing step uses, repeated here
+          # because that step's key file is deleted by the time this runs.
+          printf '%s' "${CHRYSALIS_UPDATE_KEY:-}" > "$KEY"
           chmod 600 "$KEY"
           if [ ! -s "$KEY" ]; then
-            echo "::error::No signing secret is set (CHRYSALIS_UPDATE_KEY, or the LOCUS_UPDATE_KEY alias), so the macOS updater payload cannot be signed (see client/docs/SIGNING.md)."
+            echo "::error::No signing secret is set (CHRYSALIS_UPDATE_KEY), so the macOS updater payload cannot be signed (see client/docs/SIGNING.md)."
             exit 1
           fi
           "$RUNNER_TEMP/minisign/minisign" -S -s "$KEY" -m "$tarball" \
@@ -2638,22 +2627,20 @@ jobs:
         if: matrix.label == 'windows'
         shell: bash
         env:
-          # DEPRECATED ALIAS — BOTH secret names are read, current first.
+          # ONE NAME. `CHRYSALIS_UPDATE_KEY` only.
           #
-          # Actions secrets are write-only: renaming a REFERENCE to a secret
-          # that has not been created yields an empty string, and every signed
-          # build then fails with no hint that the name is the problem. So the
-          # reference moves only when both names are readable — this line, which
-          # works whether the operator has created `CHRYSALIS_UPDATE_KEY` yet or
-          # not. Retire the `secrets.LOCUS_UPDATE_KEY` half once
-          # `gh secret list` shows the new name on every repository that builds
-          # (docs/operate/RELEASING.md §the signing secret).
+          # This read both names between 2026-11-25 and 2026-11-29, because
+          # Actions secrets are write-only: renaming a REFERENCE to a secret that
+          # has not been created yields an empty string, and every signed build
+          # then fails with no hint that the name is the problem. The alias was
+          # retired once `gh secret list` showed the new name — see
+          # docs/reference/NAME-MIGRATION.md §3.3. Reading a retired alias again
+          # would silently resurrect a secret nothing else maintains.
           CHRYSALIS_UPDATE_KEY: ${{ secrets.CHRYSALIS_UPDATE_KEY }}
-          LOCUS_UPDATE_KEY: ${{ secrets.LOCUS_UPDATE_KEY }}
         run: |
           set -euo pipefail
-          # Current name first, pre-move alias second (see the note on the env block).
-          SIGNING_KEY="${CHRYSALIS_UPDATE_KEY:-${LOCUS_UPDATE_KEY:-}}"
+          # One name (see the note on the env block).
+          SIGNING_KEY="${CHRYSALIS_UPDATE_KEY:-}"
           if [ -z "$SIGNING_KEY" ]; then
             echo "::error::No signing secret is set. An unsigned installer cannot be installed by any client — see client/docs/SIGNING.md."
             exit 1

@@ -101,7 +101,7 @@ manager as well as on disk. See
 ## 4. Extract the signing key — only if this session will sign
 
 `.chrysalis-keys/` is **empty after a clone, and that is correct.** It is a cache, not
-the key's home. The durable copy is `LOCUS_UPDATE_KEY_B64` inside the bundle.
+the key's home. The durable copy is `CHRYSALIS_UPDATE_KEY_B64` inside the bundle.
 
 ```sh
 server/scripts/chrysalis-key-extract.sh --check   # verify, write nothing
@@ -216,7 +216,7 @@ another person or another machine.
 
 > **Two secrets are deliberately *not* in the bundle**, and both are Actions-only:
 > `GITHUB_TOKEN` (provided by Actions itself) and the repository secret
-> `CHRYSALIS_UPDATE_KEY` (or its `LOCUS_UPDATE_KEY` alias), which is a **copy**
+> `CHRYSALIS_UPDATE_KEY` (the alias `LOCUS_UPDATE_KEY` retired 2026-11-29), which is a **copy**
 > of the bundled key for CI to sign with.
 > Actions secrets are write-only, so that copy can never be read back — the bundle
 > is the only recoverable one. If a repo is copied or recreated, the Actions

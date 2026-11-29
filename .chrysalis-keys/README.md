@@ -13,8 +13,8 @@ So the arrangement is now:
 
 | Copy | Where | Recoverable? |
 |---|---|---|
-| **Durable** | `LOCUS_UPDATE_KEY_B64` (a DEPRECATED ALIAS key name inside the bundle — see [`../docs/reference/NAME-MIGRATION.md`](../docs/reference/NAME-MIGRATION.md)) in [`server/secrets.env.age`](../server/secrets.env.age) (committed) | **Yes** — clone + passphrase |
-| CI | GitHub Actions secret `LOCUS_UPDATE_KEY` (also a DEPRECATED ALIAS name; renaming it is an operator action, not a code change) | No — Actions secrets are write-only by design |
+| **Durable** | `CHRYSALIS_UPDATE_KEY_B64` in [`server/secrets.env.age`](../server/secrets.env.age) (committed). The `LOCUS_UPDATE_KEY_B64` alias retired on the 2026-11-29 re-encrypt — see [`../docs/reference/NAME-MIGRATION.md`](../docs/reference/NAME-MIGRATION.md) §3.3 | **Yes** — clone + passphrase |
+| CI | GitHub Actions secret `CHRYSALIS_UPDATE_KEY` (the `LOCUS_UPDATE_KEY` alias retired 2026-11-29) | No — Actions secrets are write-only by design |
 | Offline | `~/.chrysalis-secrets/chrysalis_update.key`, outside the repo | Yes |
 | **Cache** | `chrysalis_update.key` in this directory | **Don't care** — regenerated every session |
 
@@ -59,7 +59,7 @@ it rather than `base64 -d` by hand:
   §5 (assertion b) fails the build if it prints anything else.
 - **Never treat the file here as the backup.** If you find yourself copying it
   somewhere "just in case", the thing to do instead is confirm
-  `LOCUS_UPDATE_KEY_B64` in the bundle is current — that is the copy that
+  `CHRYSALIS_UPDATE_KEY_B64` in the bundle is current — that is the copy that
   survives.
 - **Never generate a replacement keypair to fix a missing key.** Generating is not
   recovery: it changes the key ID the updater trusts, so the clients that need the

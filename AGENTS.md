@@ -101,4 +101,4 @@ One clause each; the file that owns it has the story.
   own pattern is built (`"2022-" + "blake3"`) rather than spelled.
 - **Secrets do not travel with a repo copy.** A fresh clone has zero Actions
   secrets and every signed build fails until `CHRYSALIS_UPDATE_KEY` (or its
-  `LOCUS_UPDATE_KEY` alias) is set.
+  only name since 2026-11-29) is set.
