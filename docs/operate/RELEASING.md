@@ -302,9 +302,11 @@ witness. The checklist that a run follows lives with the design, not here:
   `migrate-predecessor.nsh` names itself in `DetailPrint`, so the log says which
   case ran rather than requiring an inference.
 - **Confirm the code is the tester's existing one.** A device that asks to activate
-  again has either lost its root or had it moved aside; the aside directory
-  (`<id>.adopted-from-com.locus.client`) is the recovery, and its existence is why
-  the macro renames instead of deleting.
+  again has not been repaired. The current client adopts the moved-aside root on
+  launch — either `<legacy_id>.migrated-from-…` (written by the installer) or
+  `<APP_ID>.adopted-from-<legacy_id>` (written by the client) — so the code should
+  be live without any hand-copying; the aside directory is the recovery only for a
+  device running a build older than that repair.
 
 Re-enable the `update_config` row only after the supervised runs are done. **The
 withdrawal is the only thing holding the fleet still** while the fix lands, because

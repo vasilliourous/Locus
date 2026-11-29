@@ -189,6 +189,19 @@ installer cannot disagree about which identity to migrate.
 before anything else touches it. What it does *not* keep, and never did, is
 anything keyed to the identifier string itself; nothing was.
 
+> **Decision, 2026-11-30 — the identity is NOT reverted.** When the cross-grade
+> defect was triaged, one option was to publish the next release under the **old**
+> `productName`/identifier so it upgrades in place, and move the identity in a
+> later, deliberate *identity release*. That option is declined for now, and the
+> fix is the **client-side repair** instead (`utils/dirs` finds and adopts the
+> moved-aside root; `config/verge.rs` aliases the renamed `verge.yaml` keys). The
+> reason is reachability: an installer-side fix cannot reach a device whose
+> installer already ran and failed, whereas the client repair runs on every launch
+> and does not depend on an installer succeeding. Reverting the identity later is
+> still possible, but it is a versioned identity release with its own note in
+> `docs/operate/RELEASING.md` — never a tidy-up, per §1's class table below. This
+> note records the choice; it does not close the option.
+
 ### 3.3 Signing — **the Actions secret stays, the bundle key is either-of**
 
 Two different names, two different lifetimes. They are recorded together because
@@ -296,7 +309,7 @@ ignores.
 
 | Retained (wrong) | Where | Why it is here | Retires when |
 |---|---|---|---|
-| ~~`locus_hub_override`~~ → `chrysalis_hub_override` | `server/modules/05-caddy.sh` (log line); `client/src-tauri/src/config/verge.rs` (the field); `server/pb_hooks/update.pb.js` (comment) | The field is **local** config, like the other `locus_*` fields §4 lists, so the rename moved it and the operator-facing prose did not follow. §53 now fails if the old spelling reappears in either file. | Never — it is already the new name. The row is the record of a prose defect, not an alias. |
+| ~~`locus_hub_override`~~ → `chrysalis_hub_override` | `server/modules/05-caddy.sh` (log line); `client/src-tauri/src/config/verge.rs` (the field); `server/pb_hooks/update.pb.js` (comment) | The field is **local** config, like the other `locus_*` fields §4 lists, so the rename moved it and the operator-facing prose did not follow. §53 now fails if the old spelling reappears in either file. | Never — it is already the new name. The *log line* is the prose defect this row records. The field also carries `#[serde(alias = "locus_hub_override")]` with its twelve siblings, which is a different thing and outlives this row: the alias keeps a `verge.yaml` written before 2026-11-25 readable, and retires with the rest of the alias set (see [`client/docs/IDENTITY-MIGRATION.md`](../../client/docs/IDENTITY-MIGRATION.md) §5). |
 
 ## 4. What was renamed, for the record
 

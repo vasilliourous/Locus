@@ -68,33 +68,90 @@ operate on the new root before the old contents arrived.
 Rules, deliberately conservative because the failure mode is a half-copied config
 directory:
 
-- **Only runs when the current root does not exist.** An existing Chrysalis root is
-  never touched, so this is safe to call on every launch and is a no-op after the
-  first successful run.
+- **Decides by the activation code, not by which directory exists.** A current
+  root that holds a code is never touched, so the call is safe on every launch and
+  is a no-op once the device is on a root with a code in it. A current root that
+  holds **no** code is renamed aside — `…without-entitlement`, never merged and
+  never deleted — and the root that does hold the code takes its place. That case
+  is what a cross-grade leaves behind: the new build started once and wrote
+  itself a config with no code in it, while the code sat in a directory under the
+  old identity's name. The swap is a pair of renames in the order *current root
+  aside, then code-bearing root in*, and the first is reversed if the second
+  fails. A reversal that itself fails leaves the device with no root at that
+  name, and the code-bearing root where it was; it is not re-adopted
+  automatically (a `…without-entitlement` name is deliberately never a
+  candidate), so that is a manual move — named in the error, not silent.
+- **A signed-out device adopts nothing that holds a code.** The moved-aside roots
+  are never deleted, so they outlive a sign-out; without this rule a student who
+  signed out would be signed back in on the next launch and have their live root
+  renamed aside for the privilege. The device is asked via
+  `credential::is_signed_out()`, the same marker that stops the machine-scoped
+  mirror resurrecting a removed code. Their other state is untouched — only a root
+  that still carries a code is skipped.
+
+  The marker is written in **two** places, and either counts: the machine-scoped
+  store (`/var/lib/chrysalis`, `%PROGRAMDATA%\Chrysalis`, …) and, because that
+  store is not always writable to a desktop session, a file beside the data roots
+  (`.chrysalis-signed-out` in `::dirs::data_dir()`). The beside-the-roots copy is
+  the one that survives on an unprivileged Linux/macOS session; the adoption never
+  touches a sibling *file*, so a later repair cannot consume it. A device that
+  rolls back to a build older than this marker simply ignores both — which is safe:
+  nothing in the pre-marker build reads them, and the marker's only effect is to
+  suppress an adoption that build did not perform anyway.
 - **Renames, never copies.** `fs::rename` is atomic within a filesystem, so a
   crash cannot leave two partially-populated roots. A cross-filesystem rename
   *fails*, and that failure is reported — it is not degraded into a recursive
   copy, because a truncated profile set that the app then rewrites is worse than
   no migration at all.
-- **A failure is non-fatal for the LAUNCH, and fatal for the USER.** The app
-  starts with an empty data root; the legacy directory is left intact for a
-  manual move, and the adoption's `Err` is surfaced as its own install stage
-  (`InstallStage::AdoptionFailed`) rather than only logged, because on this
-  deployment "re-activate" means "the student's paid code is gone" — they
-  bought it somewhere else and the client cannot recover it. Refusing to launch
-  is still worse (a device that will not start cannot report its state), so the
-  launch proceeds and the state is made visible on the Account page.
-- **The orphan case has its own stage** (`InstallStage::AdoptedAside`). When the
-  update migration (see `UPDATE-INSTALL-MIGRATION.md`) has to move a legacy root
-  aside because the new root already exists, the data is safe but the *code* the
-  device is running on may be in the moved-aside root — so the app says so
-  instead of silently starting on a root the student did not expect.
-- **Candidates are listed newest-first** in `LEGACY_APP_IDS`, and the first that
-  exists wins. Only one legacy root is expected per build flavour; the list
-  exists so a future identity change does not require restructuring the call.
+- **A failure is non-fatal for the LAUNCH, and fatal for the USER — but visible
+  only to a log.** The app starts with an empty data root; the legacy directory is
+  left intact for a manual move, and the adoption's `Err` is written to stderr and
+  the startup path, because on this deployment "re-activate" means "the student's
+  paid code is gone". Refusing to launch is still worse (a device that will not
+  start cannot report its state), so the launch proceeds.
+
+  **There is no in-app surface for any of these outcomes yet, and this file will
+  not claim one.** An earlier revision said the failure was "surfaced as its own
+  install stage (`InstallStage::AdoptionFailed`)" and "made visible on the Account
+  page"; no such stage exists (`chrysalis/update/install.rs` has no adoption
+  variant), so that was a requirement described as met when it was not. The whole
+  surface today is an `eprintln!` in `lib.rs`, before the logger is installed. A
+  real surface needs a new field on the frozen `ChrysalisStatus` wire struct and a
+  React panel — see the declining-branch table below for what the student actually
+  sees in each case, which is the honest limit of the repair.
+- **The two cases report differently — on stderr.** `DataRootAdoption::Relocated`
+  means the app is now on the adopted data, and is logged as a success.
+  `AdoptedAside` means a legacy root was preserved beside a current one that
+  already had a code of its own; the data is safe and the app is on the record it
+  was already using. Both are `eprintln!`-written at launch, before the logger
+  exists, and neither reaches the window.
+- **Candidates are the identity names *and* both moved-aside forms.** `LEGACY_APP_IDS`
+  lists the identities newest-first, and beside each name the scan also accepts
+  `<legacy_id>.migrated-from-…` (written by `packages/windows/migrate-predecessor.nsh`)
+  and `<APP_ID>.adopted-from-<legacy_id>` (written by this module). The two suffixes
+  were once a contract neither side read, so a device that had already been through
+  the broken upgrade had its code under a name nothing looked for. A root holding a
+  code wins over one that merely exists; among equals the order above decides. Only
+  one legacy root is expected per build flavour, so this stays a single-step
+  migration; the list exists so a future identity change needs no restructuring.
 
 `LEGACY_APP_IDS` holds **historical literals** and must not be replaced with the
 current `APP_ID` — the migration would then have nothing to look for.
+
+#### What the student sees when the repair *declines*
+
+The repair covers the common cross-grade (a config with no code in it, beside a
+root that has one). It does **not** cover these, and the honest statement of each
+is what the student sees today — not what would be ideal. This is the honest limit
+of R9: the repair makes the bad state rarer, it does not make it visible.
+
+| Declining branch | What the student sees today |
+|---|---|
+| **Two code-bearing roots** (the current root already holds a code, and a candidate does too) | A working, activated app — on the *current* root's code. If it is a different account than the aside, nothing says so. Invisible as to the aside. |
+| **A required file already present in the current root** (a `verge.yaml` that holds a code) | The same: the app runs on the current code. A `verge.yaml` *without* a code is not this branch — it is repaired. |
+| **A non-directory at the root** | The native "Chrysalis could not start" dialog (the singleton lock cannot be created under a file), via `utils::startup::report_error`. It does not name the aside. |
+| **An unreadable config** (`verge.yaml` present but unreadable → read fails closed, so no swap) | The sign-in screen, with no explanation. **This is the one branch that strands a working code silently** — a pre-existing config-readability gap, not introduced by this change. |
+| **A signed-out device** | The sign-in screen, correctly — the student asked to be signed out. |
 
 ### 2.2 Windows: what the adoption does and does not fix
 
@@ -195,7 +252,8 @@ of date, and it is recorded here because this file owns the identity question:
 
 | Moved | How it stayed safe |
 |---|---|
-| `APP_ID` → `com.chrysalis.client` | `LEGACY_APP_IDS` carries the old value and `migrate_legacy_app_data_dir` renames the root on first launch, **before** the Windows owner repair, the singleton lock and the logger — all three resolve paths through it. The ordering is pinned by a test. |
+| `APP_ID` → `com.chrysalis.client` | `LEGACY_APP_IDS` carries the old value and `migrate_legacy_app_data_dir` renames the root on first launch, **before** the Windows owner repair, the singleton lock and the logger — all three resolve paths through it. The ordering is pinned by a test. The same scan accepts a root under either moved-aside name, because a cross-grade the installer could not finish leaves the code in one. |
+| `verge.yaml` keys → `chrysalis_*` | `IVerge` carries `#[serde(alias = "locus_*")]` on every persisted field the move renamed, so a config written by the retired build reads as a complete record: without the alias the tier is **absent**, and `chrysalis::store::is_usable` refuses a code that is sitting in the same file. The alias space is *only* the keys that were renamed, and it is the only surviving form of a field rename — there is no backfill to run. |
 | artefact filenames → `chrysalis-*` | CI publishes **both** name sets and the hub resolves both, so a release either side of the move installs. See `NAME-MIGRATION.md` §3.1. |
 
 **What still has not moved, and why** — each is a contract with something this

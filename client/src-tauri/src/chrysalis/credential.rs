@@ -204,7 +204,22 @@ pub fn remove_code() {
 ///
 /// It lives beside the credential because it is a property of the same store and
 /// dies with the same directory.
+///
+/// # Why there is a second copy beside the data roots
+///
+/// The store directory is *machine*-scoped — `/var/lib/chrysalis`,
+/// `/Library/Application Support/Chrysalis`, `%PROGRAMDATA%\Chrysalis` — and on an
+/// unprivileged desktop session those are not always writable (nothing in this
+/// repository creates them). A marker that silently failed to write there would
+/// leave [`is_signed_out`] answering `false`, and the data-root adoption reads that
+/// answer before it decides whether to restore a moved-aside root. So the flag is
+/// also written where the app always owns the ground: beside the data roots, in
+/// `::dirs::data_dir()`. The adoption renames the roots; it never touches a sibling
+/// file, so this copy survives a repair.
 const SIGNED_OUT_MARKER: &str = "signed-out";
+
+/// The marker's name beside the data roots.
+const DATA_ROOT_SIGNED_OUT_MARKER: &str = ".chrysalis-signed-out";
 
 /// The marker's path inside a store directory.
 #[must_use]
@@ -212,37 +227,57 @@ pub fn signed_out_marker_in(dir: &Path) -> PathBuf {
     dir.join(SIGNED_OUT_MARKER)
 }
 
+/// The marker written where the app always has write access, beside the roots.
+///
+/// Separate from [`signed_out_marker_in`] because it has to survive the one thing
+/// that moves those roots: being renamed by the identity adoption.
+fn data_root_signed_out_marker() -> Option<PathBuf> {
+    ::dirs::data_dir().map(|root| root.join(DATA_ROOT_SIGNED_OUT_MARKER))
+}
+
 /// Whether this device has been signed out and has not been re-activated since.
 ///
-/// `false` on any error — an unreadable directory is not evidence of a sign-out,
-/// and treating it as one would refuse to persist a legitimate activation.
+/// `true` when either copy exists. `false` on any error — an unreadable directory
+/// is not evidence of a sign-out, and treating it as one would refuse to persist a
+/// legitimate activation.
 #[must_use]
 pub fn is_signed_out() -> bool {
-    credential_store_dir()
-        .map(|dir| signed_out_marker_in(&dir).exists())
-        .unwrap_or(false)
+    signed_out_with(credential_store_dir().as_deref(), ::dirs::data_dir().as_deref())
+}
+
+/// The decision behind [`is_signed_out`], with both roots injected so the
+/// "either copy counts" rule is testable without touching a machine path — the
+/// same split [`read_code_with`] exists for.
+fn signed_out_with(store: Option<&Path>, data_root: Option<&Path>) -> bool {
+    let in_store = store.is_some_and(|dir| signed_out_marker_in(dir).exists());
+    let beside_roots = data_root.is_some_and(|root| root.join(DATA_ROOT_SIGNED_OUT_MARKER).exists());
+    in_store || beside_roots
 }
 
 /// Records that this device was signed out, refusing future mirror writes.
 ///
 /// Best-effort in the same sense as [`remove_code`]: if the marker cannot be
 /// written, the deletion has still happened and the NEXT launch is still clean.
-/// The marker only matters for the in-flight race described above, so failing to
-/// write it narrows a window rather than leaving the device signed in.
+/// Two locations, because the machine-scoped one is not always writable — see
+/// [`DATA_ROOT_SIGNED_OUT_MARKER`].
 pub fn mark_signed_out() {
-    let Some(dir) = credential_store_dir() else {
-        return;
-    };
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(signed_out_marker_in(&dir), "1\n");
+    if let Some(dir) = credential_store_dir() {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(signed_out_marker_in(&dir), "1\n");
+    }
+    if let Some(path) = data_root_signed_out_marker() {
+        let _ = std::fs::write(path, "1\n");
+    }
 }
 
 /// Clears the signed-out marker. Called on a successful activation.
 pub fn clear_signed_out() {
-    let Some(dir) = credential_store_dir() else {
-        return;
-    };
-    let _ = std::fs::remove_file(signed_out_marker_in(&dir));
+    if let Some(dir) = credential_store_dir() {
+        let _ = std::fs::remove_file(signed_out_marker_in(&dir));
+    }
+    if let Some(path) = data_root_signed_out_marker() {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// Pulls the `code` field out of the small JSON object this module writes.
@@ -323,6 +358,61 @@ mod tests {
     /// test that needs root silently stops testing anything.
     fn marker_blocks(dir: &Path) -> bool {
         signed_out_marker_in(dir).exists()
+    }
+
+    /// The two marker locations must agree on one rule: **either copy means signed
+    /// out.** This walks the full disagreement matrix, because the failure that
+    /// matters is the two copies disagreeing — one present, one absent — and a test
+    /// of each location in isolation cannot see it.
+    ///
+    /// The direction is deliberate and fail-closed: a marker anywhere suppresses
+    /// adoption. The opposite rule (both must agree) would let an unreadable store
+    /// mask a real sign-out, which is the exact population the beside-the-roots copy
+    /// exists for.
+    ///
+    /// Demonstrated failing by returning only `in_store` (below): the beside-only
+    /// row then reads `false`.
+    #[test]
+    fn a_sign_out_in_either_location_counts() {
+        let root = scratch("signed-out-beside");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("scratch root");
+
+        let store = root.join("store");
+        let beside = root.join("data");
+        std::fs::create_dir_all(&store).expect("store dir");
+        std::fs::create_dir_all(&beside).expect("data root");
+
+        let store_marker = signed_out_marker_in(&store);
+        let beside_marker = beside.join(DATA_ROOT_SIGNED_OUT_MARKER);
+
+        // Neither: the normal, signed-in case.
+        assert!(!signed_out_with(Some(&store), Some(&beside)), "no marker anywhere");
+
+        // Store only — the disagreement where the store is the writable one.
+        std::fs::write(&store_marker, "1\n").expect("store marker");
+        assert!(
+            signed_out_with(Some(&store), Some(&beside)),
+            "a store-only marker must count"
+        );
+
+        // Both.
+        std::fs::write(&beside_marker, "1\n").expect("beside marker");
+        assert!(signed_out_with(Some(&store), Some(&beside)), "both markers must count");
+
+        // Beside only — the disagreement this copy exists for: the store is
+        // unwritable/absent and only the data-root copy survived.
+        std::fs::remove_file(&store_marker).expect("drop store marker");
+        assert!(
+            signed_out_with(None, Some(&beside)),
+            "a beside-only marker must count when the store is unreadable"
+        );
+        assert!(
+            signed_out_with(Some(&store), Some(&beside)),
+            "and it must still count when the store exists but is empty"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A signed-out device must refuse to mirror a code again.

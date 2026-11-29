@@ -281,12 +281,16 @@ and known group, and that changes what is safe rather than what is correct:
   2. Run the upgrade. Read the setup's own log for the `Chrysalis:` `DetailPrint`
      lines — every branch in the macro names itself.
   3. After: `Locus` gone from Add/Remove, `%APPDATA%\com.chrysalis.client` present
-     and non-empty (or `...adopted-from-com.locus.client` present, which is the
-     moved-aside case and is the *expected* outcome when the new build started
-     first), and the app opens **on the tester's existing code**.
+     and non-empty, and the app opens **on the tester's existing code**. If the
+     code was moved aside instead — `<legacy>.migrated-from-<Product>-<version>`
+     from this macro, or `<APP_ID>.adopted-from-<legacy>` from the client, which is
+     the *expected* shape when the new build started first — the client adopts it on
+     the next launch (`utils::dirs`, by the code rather than by the name), so that
+     root is consumed rather than left stranded.
   4. If the code is missing from the app but the aside directory exists, the data
-     is intact and moveable by hand — that is the recovery, and it is why the macro
-     renames rather than deletes.
+     is intact and moveable by hand — that is the recovery for a device running a
+     build **older than the repair above**, and it is why the macro renames rather
+     than deletes.
 
   Step 3's last clause is the one that closes the unverified question: **if a
   supervised run shows the code surviving, the defect's erasing path is either gone

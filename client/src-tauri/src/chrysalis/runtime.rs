@@ -35,7 +35,7 @@
 //!     connection without asking.
 
 use crate::chrysalis::heartbeat::{BeatOutcome, Credential, HeartbeatLoop};
-use crate::chrysalis::{apply, store};
+use crate::chrysalis::{apply, credential, store};
 use clash_verge_logging::{Type, logging};
 use std::sync::Mutex;
 use tauri::Emitter as _;
@@ -918,6 +918,16 @@ async fn handle_refusal(reason: &str) {
         );
     }
 
+    // Block resurrection from any copy BEFORE the deletion, for the same reason
+    // `signout.rs` does: the code is about to be removed, and a moved-aside data
+    // root (or the machine mirror) still holds it. An interrupted clear that left
+    // the code-bearing copy on disk would otherwise be re-adopted on the next
+    // launch by `utils::dirs`, handing back a code the hub has just refused. The
+    // marker is what tells the adoption "this device removed its entitlement on
+    // purpose". Best-effort, as there — a failure still lets `clear_entitlement`
+    // run, which is the load-bearing step.
+    credential::mark_signed_out();
+
     if let Err(error) = store::clear_entitlement().await {
         logging!(
             warn,
@@ -1403,6 +1413,19 @@ mod tests {
             arm.contains("record_suspension"),
             "the suspension arm no longer records the suspension, so the client \
              could not tell a kick-out from any other refusal"
+        );
+
+        // The destructive path must mark the device signed-out BEFORE it drops the
+        // credential, or an interrupted clear leaves a code-bearing copy (a
+        // moved-aside data root) that `utils::dirs` re-adopts on the next launch —
+        // resurrecting a code the hub has just refused.
+        let marking = body
+            .find("credential::mark_signed_out()")
+            .expect("the destructive path must mark the device signed-out before clearing");
+        assert!(
+            marking < clearing,
+            "mark_signed_out must precede clear_entitlement, or a refused code can be \
+             re-adopted from a stale data root on the next launch"
         );
     }
 

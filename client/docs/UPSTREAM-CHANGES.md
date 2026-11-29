@@ -251,16 +251,22 @@ still sent, but only as a rate-limit and support key. Full design:
 **The data-dir migration is real user state**, not a rename: `APP_ID` is the app data
 root, and on Windows it is also how the privileged service authenticates (the root's
 owner SID plus a token file inside it). `utils::dirs::migrate_legacy_app_data_dir()`
-renames the old directory on first launch, and the rule is deliberately conservative:
-only when the new root does not exist, rename (never copy), and report failure
-non-fatally. Full detail in `IDENTITY-MIGRATION.md`.
+renames the old directory into place on first launch, and the rule is deliberately
+conservative: rename (never copy), report failure non-fatally, never touch a root
+that already holds the student's code, and keep — never merge and never delete — a
+root that is displaced by one that does. A root that still holds a code is not
+adopted on a device that signed out, because the code is what the student removed.
+Full detail in `IDENTITY-MIGRATION.md`.
 
 **The id moved twice, and `LEGACY_APP_IDS` carries both predecessors in order.**
 `io.github.clash-verge-rev` → `com.locus.client` (the fork's own identity) →
-`com.chrysalis.client` (2026-11-25). The adoption loop takes the FIRST candidate
-that exists, so the list is newest-first and a test pins that ordering — a machine
-that was never copied from upstream has no upstream directory, while a machine that
-*was* must still prefer its own data over someone else's old profile set.
+`com.chrysalis.client` (2026-11-25). The scan accepts each predecessor under its own
+name and under the two moved-aside names a cross-grade leaves
+(`<id>.migrated-from-…`, `<APP_ID>.adopted-from-<id>`); it prefers a root that holds
+an activation code over one that merely exists, and otherwise takes the first
+non-empty candidate. The list is newest-first so a machine that was never copied
+from upstream — which is most of them — is not tempted by an absent directory, while
+a machine that *was* still prefers its own data over someone else's old profile set.
 
 **The update path does not depend on the id.** The updater is handed a URL by the
 hub and verifies the bytes against the compiled-in minisign pubkey; `/api/update`

@@ -122,6 +122,11 @@ pub enum DataRootAdoption {
     Relocated {
         /// The path that moved.
         from: PathBuf,
+        /// The root that was moved out of the way to make room, when the current
+        /// one existed but carried no activation code. Renamed, never deleted and
+        /// never merged, so anything set up under the broken install is still on
+        /// disk — see `sibling_superseded_path`.
+        displaced: Option<PathBuf>,
     },
     /// The current root already existed; the legacy root was renamed aside.
     AdoptedAside {
@@ -137,7 +142,15 @@ impl DataRootAdoption {
     #[must_use]
     pub fn describe(&self) -> String {
         match self {
-            Self::Relocated { from } => from.display().to_string(),
+            Self::Relocated { from, displaced: None } => from.display().to_string(),
+            Self::Relocated {
+                from,
+                displaced: Some(displaced),
+            } => format!(
+                "{} (the root it replaced is at {})",
+                from.display(),
+                displaced.display()
+            ),
             Self::AdoptedAside { from, to } => format!("{} (moved aside to {})", from.display(), to.display()),
         }
     }
@@ -166,84 +179,293 @@ impl DataRootAdoption {
 ///     crash mid-migration cannot leave two half-populated roots. A rename
 ///     across filesystems fails, and that failure is reported rather than
 ///     silently degrading to a copy.
-///   * Tries candidates newest-first and stops at the first that exists. Only
+///   * Judges by the **activation code**, not by which directory exists. Only
 ///     one legacy root has ever existed per build flavour, so this is a
 ///     single-step migration; the list exists so a future identity change can be
 ///     added without restructuring the call.
-///   * **When the current root ALREADY exists, a non-empty legacy one is moved
-///     aside — never merged, never silently ignored.** This used to be an
-///     unconditional no-op, and that was a real hole rather than a tidiness
-///     matter: an update installs the new build, the new build starts once
-///     (creating an empty root), and from then on every launch finds a current
-///     root and stops looking — leaving the activation code in a directory the
-///     app no longer reads. Not a loss in the `fs` sense; one from the student's
-///     seat, which is the seat that counts.
+///   * **A root that carries an activation code outranks one that does not.**
+///     The candidates are not only the identity names (`com.locus.client` and the
+///     upstream one) but also the two forms of moved-aside name a cross-grade
+///     leaves behind — `<legacy>.migrated-from-…` written by the Windows
+///     installer and `<current>.adopted-from-…` written by this module. Each side
+///     used to write a suffix the other did not read, so a device that had been
+///     through the broken upgrade had its code on disk under a name nothing
+///     looked for.
+///   * **When the current root exists but holds no code, it is displaced rather
+///     than treated as authoritative.** It is renamed to a sibling — never
+///     merged, never deleted — and the root that *does* hold the code takes its
+///     place. This used to move the code-bearing root aside and start on the
+///     empty one, which is the "the code is in neither app" report: nothing was
+///     lost, and nothing was reachable.
+///   * **A current root that holds a code is never touched.** Anything wrong with
+///     it is the hub's to refresh, and a swap could only lose a record that
+///     works.
+///   * **A signed-out device adopts nothing that holds a code.** The moved-aside
+///     roots are never deleted, so they outlive a sign-out; without this a student
+///     who signed out would be signed back in on the next launch. The marker is the
+///     same one `credential` uses to stop the mirror doing it.
 ///
 /// Returns what happened, so the caller can log it and surface the second case.
 pub fn migrate_legacy_app_data_dir() -> Result<Option<DataRootAdoption>> {
     let Some(data_root) = ::dirs::data_dir() else {
         return Ok(None);
     };
-    adopt_legacy_app_data_dir(&data_root, APP_ID, LEGACY_APP_IDS)
+    adopt_legacy_app_data_dir(
+        &data_root,
+        APP_ID,
+        LEGACY_APP_IDS,
+        crate::chrysalis::credential::is_signed_out(),
+    )
 }
 
-/// The body of [`migrate_legacy_app_data_dir`], parameterised by root so it can
-/// be tested without reading or writing the real user data directory.
-fn adopt_legacy_app_data_dir(data_root: &Path, app_id: &str, legacy_ids: &[&str]) -> Result<Option<DataRootAdoption>> {
+/// The body of [`migrate_legacy_app_data_dir`], parameterised by root **and by
+/// whether the device is signed out** so it can be tested without reading or
+/// writing the real user data directory or the real machine-scoped store.
+fn adopt_legacy_app_data_dir(
+    data_root: &Path,
+    app_id: &str,
+    legacy_ids: &[&str],
+    signed_out: bool,
+) -> Result<Option<DataRootAdoption>> {
     let current = data_root.join(app_id);
 
-    for legacy_id in legacy_ids {
-        // A build flavour must never adopt a root with its own name: that is a
-        // self-rename, which `fs::rename` answers with success, so it would
-        // report a migration that moved nothing.
-        if *legacy_id == app_id {
-            continue;
-        }
-
-        let legacy = data_root.join(legacy_id);
-        if !legacy.exists() {
-            continue;
-        }
-
-        // ── The current root already exists ──
+    let candidates: Vec<PathBuf> = adoption_candidates(data_root, app_id, legacy_ids)
+        .into_iter()
+        .filter(|path| path.exists())
+        // A signed-out device must not adopt a root that still holds a code.
         //
-        // Only meaningful for a NON-EMPTY legacy root: an empty one carries
-        // nothing worth keeping, and moving it aside would litter the data
-        // directory for every user, on every launch, forever.
-        if current.exists() {
-            if is_effectively_empty(&legacy) {
-                return Ok(None);
-            }
-            let aside = sibling_adoption_path(&current, legacy_id);
-            return match fs::rename(&legacy, &aside) {
-                Ok(()) => Ok(Some(DataRootAdoption::AdoptedAside {
-                    from: legacy,
-                    to: aside,
-                })),
-                Err(error) => Err(anyhow::anyhow!(
-                    "found the pre-Chrysalis data directory {legacy:?} but could not move it aside as \
-                     {aside:?}: {error}. Its contents (including the activation code) are still there; \
-                     move it manually."
-                )),
-            };
-        }
+        // The moved-aside roots outlive a sign-out — nothing deletes them, which is
+        // the property that makes them recoverable — so without this a student who
+        // signed out would be signed back in on the next launch, and their live root
+        // renamed aside for the privilege. That is the same resurrection
+        // `credential` blocks with `SIGNED_OUT_MARKER` for the mirror; the file on
+        // disk needs the same answer. Their other data is untouched: only a root
+        // that still carries a code is skipped, and the code is the entitlement they
+        // asked to remove.
+        .filter(|path| !signed_out || !holds_activation(path))
+        .collect();
 
-        match fs::rename(&legacy, &current) {
-            Ok(()) => return Ok(Some(DataRootAdoption::Relocated { from: legacy })),
+    // A root that carries the code wins over one that merely exists; among equals
+    // the order is [`adoption_candidates`]'. The `exists` filter above must run
+    // first, because [`is_effectively_empty`] answers `false` for a path it cannot
+    // read and a missing path is not "populated".
+    let chosen = candidates
+        .iter()
+        .find(|path| holds_activation(path))
+        .or_else(|| candidates.iter().find(|path| !is_effectively_empty(path)));
+
+    let Some(legacy) = chosen.cloned() else {
+        return Ok(None);
+    };
+
+    if !current.exists() {
+        return match fs::rename(&legacy, &current) {
+            Ok(()) => Ok(Some(DataRootAdoption::Relocated {
+                from: legacy,
+                displaced: None,
+            })),
             Err(error) => {
                 // Do NOT fall back to a recursive copy here. A partial copy is
                 // worse than no migration: the app would start on a truncated
                 // profile set and rewrite it, and the original would look like
                 // the stale copy. Report it and let the caller decide.
-                return Err(anyhow::anyhow!(
+                Err(anyhow::anyhow!(
                     "could not adopt the pre-Chrysalis data directory {legacy:?} as {current:?}: {error}. \
                      Move it manually (the app will otherwise start with an empty profile set)."
-                ));
+                ))
             }
-        }
+        };
     }
 
-    Ok(None)
+    // ── The current root already exists ──
+    //
+    // The rule, in one line: a root holding the student's code is the root the app
+    // must run on, whichever name it has.
+    //
+    // Only a DIRECTORY can be displaced. A file (or anything else) sitting where the
+    // data root belongs is not a root this code can reason about, and renaming it
+    // would be the "adopt over an occupied destination" case the guard below exists
+    // to refuse — `a_file_where_the_root_belongs_is_not_displaced_by_a_code_bearing_root`
+    // pins that. The code-bearing root is then left where it is, recoverable by hand.
+    if current.is_dir() && !holds_activation(&current) && holds_activation(&legacy) {
+        return displace_and_relocate(&current, &legacy);
+    }
+
+    // Nothing to gain from the candidate. A copy that was already moved aside stays
+    // exactly where it is — moving it again would grow the name by one suffix per
+    // launch. Only an identity's own root is worth setting aside, and only when it
+    // holds something.
+    if is_moved_aside_copy(&legacy, app_id, legacy_ids) || is_effectively_empty(&legacy) {
+        return Ok(None);
+    }
+
+    let legacy_id = legacy.file_name().and_then(|name| name.to_str()).unwrap_or("data");
+    let aside = sibling_adoption_path(&current, legacy_id);
+    match fs::rename(&legacy, &aside) {
+        Ok(()) => Ok(Some(DataRootAdoption::AdoptedAside {
+            from: legacy,
+            to: aside,
+        })),
+        Err(error) => Err(anyhow::anyhow!(
+            "found the pre-Chrysalis data directory {legacy:?} but could not move it aside as \
+             {aside:?}: {error}. Its contents (including the activation code) are still there; \
+             move it manually."
+        )),
+    }
+}
+
+/// Puts a root that carries the entitlement where the app reads it, keeping the
+/// root it replaces.
+///
+/// Reached when the candidate holds a code and the current root does not: the
+/// state a cross-grade leaves behind when the new build was started once and made
+/// itself a config with no code in it.
+fn displace_and_relocate(current: &Path, legacy: &Path) -> Result<Option<DataRootAdoption>> {
+    let displaced = if is_effectively_empty(current) {
+        // Nothing inside to keep, and renaming would leave an empty folder beside
+        // every repaired install. `remove_dir` refuses a non-empty directory, so
+        // this cannot disagree with the check above about whether data is at risk.
+        fs::remove_dir(current).map_err(|error| {
+            anyhow::anyhow!(
+                "found the pre-Chrysalis data directory {legacy:?} with an activation code but could not \
+                 clear the empty {current:?} out of the way: {error}. Nothing has been deleted."
+            )
+        })?;
+        None
+    } else {
+        let aside = sibling_superseded_path(current);
+        fs::rename(current, &aside).map_err(|error| {
+            anyhow::anyhow!(
+                "found the pre-Chrysalis data directory {legacy:?} with an activation code but could not \
+                 move {current:?} aside as {aside:?}: {error}. Nothing has been deleted; its contents \
+                 are still in place."
+            )
+        })?;
+        Some(aside)
+    };
+
+    match fs::rename(legacy, current) {
+        Ok(()) => Ok(Some(DataRootAdoption::Relocated {
+            from: legacy.to_path_buf(),
+            displaced,
+        })),
+        Err(error) => {
+            // Put the current root back before reporting: a device with no root at
+            // all is worse than one on the wrong root, so this is attempted even
+            // though the error already ends this launch's migration.
+            let restored = match &displaced {
+                Some(aside) => fs::rename(aside, current).is_ok(),
+                None => true,
+            };
+            let recovery = if restored {
+                "The current data folder is back where it was.".to_owned()
+            } else {
+                format!(
+                    "The current data folder is at {}. Move it back by hand.",
+                    displaced
+                        .as_ref()
+                        .map_or_else(String::new, |aside| aside.display().to_string())
+                )
+            };
+            Err(anyhow::anyhow!(
+                "found the pre-Chrysalis data directory {legacy:?} with an activation code but could not \
+                 move it into place at {current:?}: {error}. {recovery}"
+            ))
+        }
+    }
+}
+
+/// Every path that could be holding this device's pre-Chrysalis data, in
+/// preference order.
+///
+/// Three families, because three writers existed and all of them ran on devices
+/// that still exist:
+///
+///   * `<legacy_id>` — the identity's own root, from before the move;
+///   * `<legacy_id>.migrated-from-…` — the Windows installer's moved-aside form
+///     (`packages/windows/migrate-predecessor.nsh`);
+///   * `<app_id>.adopted-from-<legacy_id>` — this module's.
+///
+/// Matching both aside forms is the repair, so it must not depend on either writer
+/// being changed — the deployed installers already ran.
+fn adoption_candidates(data_root: &Path, app_id: &str, legacy_ids: &[&str]) -> Vec<PathBuf> {
+    let ids: Vec<&str> = legacy_ids.iter().copied().filter(|id| *id != app_id).collect();
+    let mut out: Vec<PathBuf> = ids.iter().map(|id| data_root.join(id)).collect();
+
+    // Sorted so the choice between two aside copies of the same identity is
+    // deterministic rather than whatever `read_dir` happened to return.
+    let mut names: Vec<String> = match fs::read_dir(data_root) {
+        Ok(entries) => entries
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+            .collect(),
+        // No directory yet. The exact names above still cover a first install, and
+        // the caller's `exists` filter drops the ones that are absent.
+        Err(_) => Vec::new(),
+    };
+    names.sort();
+
+    for id in &ids {
+        let prefix = format!("{id}.migrated-from-");
+        out.extend(
+            names
+                .iter()
+                .filter(|name| name.starts_with(&prefix))
+                .map(|name| data_root.join(name)),
+        );
+    }
+    let prefix = format!("{app_id}.adopted-from-");
+    out.extend(
+        names
+            .iter()
+            .filter(|name| name.starts_with(&prefix))
+            .map(|name| data_root.join(name)),
+    );
+    out
+}
+
+/// Whether this directory holds an activation code — the one thing a cross-grade
+/// must not lose.
+///
+/// Reads `verge.yaml` directly rather than through [`crate::config::Config`],
+/// because the adoption runs before the config singleton exists (`lib::run`).
+///
+/// A file that cannot be parsed counts as **holding** a code. Same rule as
+/// [`is_effectively_empty`]: the cost of leaving an unreadable root alone is
+/// nothing, and the cost of displacing one that did hold the code is a purchase.
+fn holds_activation(root: &Path) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Record {
+        activation_code: Option<String>,
+    }
+
+    let path = root.join(VERGE_CONFIG);
+    let Ok(text) = fs::read_to_string(&path) else {
+        // Absent is entitlement-free; present-but-unreadable is not. Same rule as
+        // [`is_effectively_empty`]: never decide on the student's behalf when the
+        // look itself failed.
+        return path.exists();
+    };
+    match serde_yaml_ng::from_str::<Record>(&text) {
+        Ok(record) => record
+            .activation_code
+            .as_deref()
+            .is_some_and(|code| !code.trim().is_empty()),
+        Err(_) => true,
+    }
+}
+
+/// Whether `path` is a name this module or the installer gave a root it moved
+/// aside, rather than an identity's own root.
+fn is_moved_aside_copy(path: &Path, app_id: &str, legacy_ids: &[&str]) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    name.starts_with(&format!("{app_id}.adopted-from-"))
+        || legacy_ids
+            .iter()
+            .any(|id| name.starts_with(&format!("{id}.migrated-from-")))
 }
 
 /// Whether a directory exists but holds nothing a person would miss.
@@ -271,6 +493,24 @@ fn is_effectively_empty(dir: &Path) -> bool {
 fn sibling_adoption_path(current: &Path, legacy_id: &str) -> PathBuf {
     let name = current.file_name().and_then(|name| name.to_str()).unwrap_or("data");
     current.with_file_name(format!("{name}.adopted-from-{legacy_id}"))
+}
+
+/// Where the root the adoption replaces is kept.
+///
+/// Deterministic for the same reason as [`sibling_adoption_path`], and named for
+/// what it is: the root that was in place and carried no entitlement. A suffix is
+/// added when the name is already taken, because a device can hold more than one
+/// disconnected root — an installer copy and a client copy of the same identity,
+/// say — and the alternative is a rename that fails on every launch thereafter.
+fn sibling_superseded_path(current: &Path) -> PathBuf {
+    let name = current.file_name().and_then(|name| name.to_str()).unwrap_or("data");
+    let mut candidate = current.with_file_name(format!("{name}.without-entitlement"));
+    let mut index = 2;
+    while candidate.exists() {
+        candidate = current.with_file_name(format!("{name}.without-entitlement-{index}"));
+        index += 1;
+    }
+    candidate
 }
 
 pub fn preinit_app_data_dir() -> Result<PathBuf> {
@@ -600,11 +840,14 @@ mod app_data_migration_tests {
         fs::create_dir_all(legacy.join("profiles")).expect("create legacy root");
         fs::write(legacy.join("verge.yaml"), "activation_code: RQ-AAAA\n").expect("seed legacy file");
 
-        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS).expect("migration runs");
+        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS, false).expect("migration runs");
 
         assert_eq!(
             adopted,
-            Some(DataRootAdoption::Relocated { from: legacy.clone() }),
+            Some(DataRootAdoption::Relocated {
+                from: legacy.clone(),
+                displaced: None,
+            }),
             "should report what it relocated, and that it was a relocation"
         );
         assert!(!legacy.exists(), "the legacy directory should be gone, not copied");
@@ -617,15 +860,19 @@ mod app_data_migration_tests {
         );
     }
 
-    /// A non-empty legacy root is **moved aside**, not ignored, when the current
-    /// root already exists.
+    /// A non-empty legacy root is **moved aside** when the current root already
+    /// holds an activation code of its own.
     ///
     /// THIS IS THE REGRESSION THIS TEST EXISTS FOR. The adoption used to return
     /// early whenever the current root existed, which is the state an update
     /// produces: the new build starts once, creates an empty root, and from then
     /// on every launch declares "already adopted" and leaves the activation code
-    /// in a directory nothing reads. From the student's seat that is a lost code,
-    /// and it has no error anywhere.
+    /// in a directory nothing reads.
+    ///
+    /// The code-bearing current root is the half that must never be disturbed —
+    /// that is the record the student is actually using. The case where the
+    /// current root holds *no* code is [`a_moved_aside_copy_repairs_a_codeless_root`],
+    /// which replaces it instead of moving the code aside.
     ///
     /// Demonstrated failing by restoring the early `return Ok(None)` — the
     /// assertions below then see `None` and no sibling directory.
@@ -634,14 +881,14 @@ mod app_data_migration_tests {
         let scratch = Scratch::new("aside");
         let current = scratch.dir(APP_ID);
         fs::create_dir_all(&current).expect("create current root");
-        fs::write(current.join("verge.yaml"), "current\n").expect("seed current file");
+        fs::write(current.join("verge.yaml"), "activation_code: RQ-CURRENT\n").expect("seed current file");
 
         let legacy_id = LEGACY_APP_IDS[0];
         let legacy = scratch.dir(legacy_id);
         fs::create_dir_all(&legacy).expect("create legacy root");
         fs::write(legacy.join("verge.yaml"), "activation_code: RQ-PAID\n").expect("seed legacy");
 
-        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS).expect("migration runs");
+        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS, false).expect("migration runs");
 
         let Some(DataRootAdoption::AdoptedAside { from, to }) = adopted else {
             panic!("a populated legacy root beside a current one must be moved aside, got {adopted:?}");
@@ -668,9 +915,256 @@ mod app_data_migration_tests {
         );
         assert_eq!(
             fs::read_to_string(current.join("verge.yaml")).expect("read current file"),
-            "current\n",
+            "activation_code: RQ-CURRENT\n",
             "the current root must not be merged into or overwritten"
         );
+    }
+
+    /// The repair: a device whose code was moved aside under the **installer's**
+    /// name is put back on it.
+    ///
+    /// This is the state every device that took 3.5.1/3.5.2 is in — the installer
+    /// found a Chrysalis root already present and renamed the Locus root to
+    /// `<legacy>.migrated-from-<Product>-<version>`, a name no reader matched. The
+    /// current root holds a config (the new build made one on its first launch)
+    /// but no code.
+    ///
+    /// Demonstrated failing by making `holds_activation` answer `false`: the
+    /// current root is then never displaced and the code stays stranded.
+    #[test]
+    fn a_moved_aside_copy_repairs_a_codeless_root() {
+        let scratch = Scratch::new("repair-installer");
+        let current = scratch.dir(APP_ID);
+        fs::create_dir_all(current.join("logs")).expect("create current root");
+        fs::write(current.join("verge.yaml"), "clash_core: verge-mihomo\n").expect("seed codeless current");
+
+        let legacy_id = LEGACY_APP_IDS[0];
+        let aside = scratch.dir(&format!("{legacy_id}.migrated-from-Locus-3.4.4"));
+        fs::create_dir_all(&aside).expect("create moved-aside root");
+        fs::write(aside.join("verge.yaml"), "activation_code: RQ-PAID\n").expect("seed code");
+
+        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS, false).expect("migration runs");
+
+        let Some(DataRootAdoption::Relocated { from, displaced }) = adopted else {
+            panic!("a codeless current root must be displaced by the one holding the code, got {adopted:?}");
+        };
+        assert_eq!(from, aside, "the report must name the root that moved into place");
+        let displaced = displaced.expect("the codeless root must be kept, not deleted");
+        assert_eq!(
+            fs::read_to_string(current.join("verge.yaml")).expect("read current file"),
+            "activation_code: RQ-PAID\n",
+            "the app must now be reading the root that holds the code"
+        );
+        assert_eq!(
+            fs::read_to_string(displaced.join("verge.yaml")).expect("read displaced file"),
+            "clash_core: verge-mihomo\n",
+            "the root that was replaced must survive intact"
+        );
+        assert!(
+            displaced.join("logs").is_dir(),
+            "nothing in the displaced root may be dropped"
+        );
+        assert!(
+            !aside.exists(),
+            "the code-bearing root must have moved, not been copied"
+        );
+    }
+
+    /// The same repair, for the name **this module** writes.
+    ///
+    /// Both forms exist in the field — the installer wrote one, and the first
+    /// adoption, before this change, wrote the other. Reading only one of them was
+    /// the defect, so both are pinned.
+    #[test]
+    fn a_client_adopted_aside_copy_repairs_a_codeless_root() {
+        let scratch = Scratch::new("repair-client");
+        let current = scratch.dir(APP_ID);
+        fs::create_dir_all(&current).expect("create current root");
+        fs::write(current.join("verge.yaml"), "clash_core: verge-mihomo\n").expect("seed codeless current");
+
+        let legacy_id = LEGACY_APP_IDS[0];
+        let aside = scratch.dir(&format!("{APP_ID}.adopted-from-{legacy_id}"));
+        fs::create_dir_all(&aside).expect("create moved-aside root");
+        fs::write(aside.join("verge.yaml"), "activation_code: RQ-PAID\n").expect("seed code");
+
+        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS, false).expect("migration runs");
+
+        assert!(
+            matches!(adopted, Some(DataRootAdoption::Relocated { .. })),
+            "a copy moved aside by this module must be adoptable too, got {adopted:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(current.join("verge.yaml")).expect("read current file"),
+            "activation_code: RQ-PAID\n"
+        );
+    }
+
+    /// Running the repair twice must not touch anything the second time.
+    ///
+    /// The migration runs on every launch, so "safe to re-run" is not a nicety: it
+    /// is the property that keeps a repair from becoming an every-start event that
+    /// shuffles the student's data directory.
+    #[test]
+    fn the_repair_is_idempotent() {
+        let scratch = Scratch::new("repair-twice");
+        let current = scratch.dir(APP_ID);
+        fs::create_dir_all(&current).expect("create current root");
+        fs::write(current.join("verge.yaml"), "clash_core: verge-mihomo\n").expect("seed codeless current");
+
+        let legacy_id = LEGACY_APP_IDS[0];
+        let aside = scratch.dir(&format!("{legacy_id}.migrated-from-Locus-3.4.4"));
+        fs::create_dir_all(&aside).expect("create moved-aside root");
+        fs::write(aside.join("verge.yaml"), "activation_code: RQ-PAID\n").expect("seed code");
+
+        let first = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS, false).expect("first run");
+        assert!(first.is_some(), "the first run must repair");
+
+        let second = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS, false).expect("second run");
+        assert_eq!(
+            second, None,
+            "a repaired device must be a quiet no-op on the next launch"
+        );
+        assert_eq!(
+            fs::read_to_string(current.join("verge.yaml")).expect("read current file"),
+            "activation_code: RQ-PAID\n",
+            "the second run must not shuffle the root that is now correct"
+        );
+        let displaced: Vec<_> = fs::read_dir(&scratch.root)
+            .expect("read scratch")
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().contains("without-entitlement"))
+            .collect();
+        assert_eq!(
+            displaced.len(),
+            1,
+            "the displaced root must not be duplicated on every launch"
+        );
+    }
+
+    /// A current root whose config cannot be read is **not** displaced.
+    ///
+    /// Fail closed: the cost of leaving it alone is nothing, and the cost of moving
+    /// a root that did hold the code is a purchase. A `verge.yaml` that is a
+    /// directory is the portable way to make the read fail without depending on
+    /// permissions (a root-owned CI runner ignores `chmod 000`).
+    #[test]
+    fn an_unreadable_config_is_treated_as_holding_the_code() {
+        let scratch = Scratch::new("unreadable");
+        let current = scratch.dir(APP_ID);
+        fs::create_dir_all(current.join("verge.yaml")).expect("create a verge.yaml that cannot be read");
+
+        let legacy_id = LEGACY_APP_IDS[0];
+        let aside = scratch.dir(&format!("{legacy_id}.migrated-from-Locus-3.4.4"));
+        fs::create_dir_all(&aside).expect("create moved-aside root");
+        fs::write(aside.join("verge.yaml"), "activation_code: RQ-PAID\n").expect("seed code");
+
+        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS, false).expect("migration runs");
+
+        assert_eq!(
+            adopted, None,
+            "a current root this code cannot read must be left alone, not replaced"
+        );
+        assert!(aside.exists(), "and the code-bearing root must still be there");
+    }
+
+    /// A non-directory at the data-root path is never displaced, even when a
+    /// code-bearing root is available.
+    ///
+    /// The repair only reasons about directories: renaming an unexpected file out
+    /// of the way would be the "adopt over an occupied destination" case the
+    /// existing guard refuses, and nothing in that state tells us what the file is.
+    /// The code-bearing root is left in place and is recoverable by hand.
+    #[test]
+    fn a_file_where_the_root_belongs_is_not_displaced_by_a_code_bearing_root() {
+        let scratch = Scratch::new("file-in-the-way-with-code");
+        fs::write(scratch.dir(APP_ID), "not a data root").expect("block the destination");
+
+        let legacy_id = LEGACY_APP_IDS[0];
+        let aside = scratch.dir(&format!("{legacy_id}.migrated-from-Locus-3.4.4"));
+        fs::create_dir_all(&aside).expect("create moved-aside root");
+        fs::write(aside.join("verge.yaml"), "activation_code: RQ-PAID\n").expect("seed code");
+
+        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS, false).expect("no error");
+
+        assert_eq!(adopted, None, "a non-directory destination must be left alone");
+        assert_eq!(
+            fs::read_to_string(scratch.dir(APP_ID)).expect("read the file"),
+            "not a data root",
+            "the file must not have been moved"
+        );
+        assert!(aside.exists(), "the code-bearing root must still be there");
+    }
+
+    /// A **signed-out** device must not be signed back in from a moved-aside root.
+    ///
+    /// This is the hazard the repair creates, and it is the same one the
+    /// `SIGNED_OUT_MARKER` exists for in `chrysalis::credential`: a moved-aside root
+    /// is never deleted, so it outlives a sign-out, and a rule of "a root with a code
+    /// wins" would undo the student's explicit removal on the next launch — and
+    /// rename their live root aside while doing it.
+    ///
+    /// Demonstrated failing by hard-coding `signed_out` to `false`: the code is
+    /// adopted back and the current root is displaced.
+    #[test]
+    fn a_signed_out_device_does_not_adopt_its_code_back() {
+        let scratch = Scratch::new("signed-out");
+        let current = scratch.dir(APP_ID);
+        fs::create_dir_all(&current).expect("create current root");
+        fs::write(current.join("verge.yaml"), "clash_core: verge-mihomo\n").expect("seed signed-out current");
+
+        let legacy_id = LEGACY_APP_IDS[0];
+        let aside = scratch.dir(&format!("{legacy_id}.migrated-from-Locus-3.4.4"));
+        fs::create_dir_all(&aside).expect("create moved-aside root");
+        fs::write(aside.join("verge.yaml"), "activation_code: RQ-PAID\n").expect("seed code");
+
+        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS, true).expect("migration runs");
+
+        assert_eq!(
+            adopted, None,
+            "a signed-out device must adopt nothing, so nothing is resurrected"
+        );
+        assert!(
+            !fs::read_to_string(current.join("verge.yaml"))
+                .unwrap_or_default()
+                .contains("RQ-PAID"),
+            "the code must not appear in the root the app reads"
+        );
+        assert!(aside.exists(), "and the aside root is left untouched");
+    }
+
+    /// A second displacement must not fail because the first name is taken.
+    ///
+    /// A device can hold two disconnected roots of the same identity — an installer
+    /// copy and a client copy — so `.without-entitlement` can already exist when the
+    /// next swap needs a name. The suffix keeps that from becoming a rename that
+    /// errors on every launch thereafter.
+    #[test]
+    fn a_second_displacement_does_not_collide() {
+        let scratch = Scratch::new("displace-twice");
+        let current = scratch.dir(APP_ID);
+        fs::create_dir_all(current.join("logs")).expect("create current root");
+        fs::write(current.join("verge.yaml"), "clash_core: verge-mihomo\n").expect("seed codeless current");
+
+        // The name the first displacement would have used is already occupied.
+        fs::create_dir_all(scratch.dir(&format!("{APP_ID}.without-entitlement"))).expect("occupy the first name");
+
+        let legacy_id = LEGACY_APP_IDS[0];
+        let aside = scratch.dir(&format!("{legacy_id}.migrated-from-Locus-3.4.4"));
+        fs::create_dir_all(&aside).expect("create moved-aside root");
+        fs::write(aside.join("verge.yaml"), "activation_code: RQ-PAID\n").expect("seed code");
+
+        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS, false)
+            .expect("a taken aside name must not be an error");
+
+        let Some(DataRootAdoption::Relocated { displaced, .. }) = adopted else {
+            panic!("the repair must still run, got {adopted:?}");
+        };
+        let displaced = displaced.expect("the codeless root must be kept");
+        assert!(
+            displaced.to_string_lossy().contains("without-entitlement-2"),
+            "the collision must take the next free name, got {displaced:?}"
+        );
+        assert!(displaced.join("verge.yaml").is_file());
     }
 
     /// An *empty* legacy root beside a current one is a quiet no-op.
@@ -685,7 +1179,7 @@ mod app_data_migration_tests {
         let legacy_id = LEGACY_APP_IDS[0];
         fs::create_dir_all(scratch.dir(legacy_id)).expect("create empty legacy root");
 
-        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS).expect("migration runs");
+        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS, false).expect("migration runs");
 
         assert_eq!(adopted, None, "an empty legacy root carries nothing to preserve");
         assert!(
@@ -703,7 +1197,7 @@ mod app_data_migration_tests {
         fs::create_dir_all(&current).expect("create current root");
         fs::write(current.join("verge.yaml"), "keep\n").expect("seed");
 
-        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, &[APP_ID]).expect("migration runs");
+        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, &[APP_ID], false).expect("migration runs");
 
         assert_eq!(adopted, None);
         assert_eq!(
@@ -733,7 +1227,7 @@ mod app_data_migration_tests {
         fs::create_dir_all(&legacy).expect("create legacy root");
         fs::write(legacy.join("verge.yaml"), "legacy\n").expect("seed legacy file");
 
-        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS).expect("migration runs");
+        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS, false).expect("migration runs");
 
         assert!(
             matches!(adopted, Some(DataRootAdoption::AdoptedAside { .. })),
@@ -756,7 +1250,7 @@ mod app_data_migration_tests {
     #[test]
     fn a_fresh_install_is_a_no_op() {
         let scratch = Scratch::new("fresh");
-        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS).expect("migration runs");
+        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS, false).expect("migration runs");
         assert!(adopted.is_none());
         assert!(
             !scratch.dir(APP_ID).exists(),
@@ -776,12 +1270,14 @@ mod app_data_migration_tests {
         fs::create_dir_all(scratch.dir(first)).expect("create newer root");
         fs::write(scratch.dir(first).join("marker"), "newer\n").expect("seed newer");
 
-        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, &[first, second]).expect("migration runs");
+        let adopted =
+            adopt_legacy_app_data_dir(&scratch.root, APP_ID, &[first, second], false).expect("migration runs");
 
         assert_eq!(
             adopted,
             Some(DataRootAdoption::Relocated {
-                from: scratch.dir(first)
+                from: scratch.dir(first),
+                displaced: None,
             })
         );
         assert_eq!(
@@ -817,10 +1313,11 @@ mod app_data_migration_tests {
     ///
     ///   1. the old id IS a candidate — delete it and every existing install
     ///      starts from an empty profile set and has to re-activate;
-    ///   2. it is checked BEFORE the upstream Clash Verge Rev id — the loop takes
-    ///      the first existing candidate, and a machine that was never copied from
-    ///      upstream (most of them) has no upstream directory, while a machine that
-    ///      HAS one must still prefer its own data.
+    ///   2. it is checked BEFORE the upstream Clash Verge Rev id — the scan takes
+    ///      the first candidate that holds a code, and otherwise the first
+    ///      non-empty one, so a machine that was never copied from upstream (most
+    ///      of them) has no upstream directory, while a machine that HAS one must
+    ///      still prefer its own data.
     ///
     /// A test rather than a comment because the failure mode is silent: nothing
     /// errors, the app simply starts empty and the user re-enters their code.
@@ -881,6 +1378,9 @@ mod app_data_migration_tests {
     /// unwritable parent directory gives EACCES on the rename without the
     /// destination existing, which is exactly the "current root missing but the
     /// move failed" path.
+    ///
+    /// The legacy root holds a file because a root with nothing in it is not a
+    /// candidate at all — there is nothing to adopt and nothing to report.
     #[test]
     #[cfg(unix)]
     fn a_failed_rename_is_reported_rather_than_copied() {
@@ -893,10 +1393,11 @@ mod app_data_migration_tests {
 
         // Make the data root read-only so the rename into it cannot proceed.
         // Skipped when running as root, where permissions do not apply.
+        fs::write(legacy.join("marker"), "paid\n").expect("seed legacy file");
         let original = fs::metadata(&scratch.root).expect("stat scratch root").permissions();
         fs::set_permissions(&scratch.root, fs::Permissions::from_mode(0o555)).expect("chmod scratch root");
 
-        let result = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS);
+        let result = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS, false);
 
         // Restore before asserting so the Drop cleanup can still remove the tree.
         fs::set_permissions(&scratch.root, original).expect("restore scratch root permissions");
@@ -929,7 +1430,7 @@ mod app_data_migration_tests {
         fs::create_dir_all(&legacy).expect("create legacy root");
         fs::write(scratch.dir(APP_ID), "not a data root").expect("block the destination");
 
-        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS).expect("no error");
+        let adopted = adopt_legacy_app_data_dir(&scratch.root, APP_ID, LEGACY_APP_IDS, false).expect("no error");
 
         assert!(adopted.is_none(), "an occupied destination is not adopted over");
         assert!(legacy.exists(), "the legacy directory must be left intact");

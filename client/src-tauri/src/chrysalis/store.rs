@@ -1022,6 +1022,186 @@ mod tests {
         }
     }
 
+    /// A `verge.yaml` written by the retired `Locus` build must still read as a
+    /// complete entitlement.
+    ///
+    /// The 2026-11-25 identity move renamed every persisted `locus_*` field to
+    /// `chrysalis_*` with no alias, so a cross-graded device's adopted config
+    /// yields a code and a fingerprint and **no tier** — which [`is_usable`]
+    /// refuses, and the student is shown the code screen while their code sits in
+    /// the file. This is the whole content of the `serde(alias)` attributes on
+    /// `IVerge`, and the reason it is asserted here rather than on the field: the
+    /// contract is "a cross-graded device does not have to activate again".
+    ///
+    /// Demonstrated failing by removing the `locus_tier` alias: `tier` is empty and
+    /// [`activation_from`] returns `None`.
+    #[test]
+    fn a_locus_era_verge_yaml_still_reads_as_an_entitlement() {
+        // The shape 3.4.4 wrote: `activation_code` was already stable, while the
+        // tier, its payload and the relay flag were `locus_*`.
+        let stored = "activation_code: RQ-ABCD-EFGH-JKMN-T\n\
+                      locus_tier: strike\n\
+                      device_fingerprint: abcdef\n\
+                      locus_udp_relay: true\n";
+        let verge: IVerge = serde_yaml_ng::from_str(stored).expect("a Locus-era file must parse");
+
+        assert_eq!(
+            verge.chrysalis_tier.as_deref(),
+            Some("strike"),
+            "the tier must arrive under the name the retired build wrote it with"
+        );
+        assert_eq!(verge.chrysalis_udp_relay, Some(true));
+
+        let activation = activation_from(&verge, None).expect("the record must be usable");
+        assert!(
+            is_usable(&activation),
+            "a cross-graded device must not be asked to activate again"
+        );
+        assert_eq!(activation.code, "RQ-ABCD-EFGH-JKMN-T");
+        assert_eq!(activation.fingerprint, "abcdef");
+
+        // And the next save writes only the current key: a file carrying both
+        // spellings would fail to deserialise on the following launch, which is a
+        // worse outcome than the one this alias exists to prevent.
+        let rewritten = serde_yaml_ng::to_string(&verge).expect("re-serialise");
+        assert!(
+            !rewritten.contains("locus_tier:") && rewritten.contains("chrysalis_tier: strike"),
+            "a save must write only the current key, got:\n{rewritten}"
+        );
+    }
+
+    /// The persisted fields the 2026-11-25 move renamed **and the current build
+    /// still reads**. Each must carry a `locus_*` alias, or a cross-graded device
+    /// silently loses it — the class this change exists to fix.
+    ///
+    /// This is the contract from the `v3.4.4` checkout, pinned as data so a dropped
+    /// alias is a red test rather than a field that quietly reads `None`.
+    const LIVE_RENAMES: &[(&str, &str)] = &[
+        ("locus_tier", "chrysalis_tier"),
+        ("locus_tier_server", "chrysalis_tier_server"),
+        ("locus_udp_relay", "chrysalis_udp_relay"),
+        ("locus_hub_override", "chrysalis_hub_override"),
+        ("locus_expires_at", "chrysalis_expires_at"),
+        ("locus_refusal_reason", "chrysalis_refusal_reason"),
+        ("locus_suspended", "chrysalis_suspended"),
+        ("locus_hub_enforcement", "chrysalis_hub_enforcement"),
+        ("locus_update_offered", "chrysalis_update_offered"),
+        ("locus_update_check_reason", "chrysalis_update_check_reason"),
+        ("locus_usage", "chrysalis_usage"),
+        ("locus_allowance_mb", "chrysalis_allowance_mb"),
+        ("locus_throttle_mbps", "chrysalis_throttle_mbps"),
+    ];
+
+    /// The renamed fields that are **retired**, so deliberately unaliased.
+    ///
+    /// Nothing reads these any more (the device-identity feature is gone), and
+    /// `IVerge` does not `deny_unknown_fields`, so a predecessor's `locus_*` for
+    /// them is ignored rather than lost. Listing them keeps the gap deliberate: a
+    /// future reader adding an alias here would be mirroring a field no code reads.
+    const RETIRED_RENAMES: &[&str] = &[
+        "locus_device_id",
+        "locus_device_secret",
+        "locus_device_token",
+        "locus_identity_store",
+        "locus_token_expires_at",
+    ];
+
+    /// Walk the persisted schema and fail when a **live** renamed field lost its
+    /// alias, or when an alias appears that no declared field carries.
+    ///
+    /// A source-text guard, in the repo's §53 style: serde's `alias` is not
+    /// reachable at runtime, so this reads the schema's own source. It is cheap and
+    /// it fails at the exact moment the contract drifts.
+    ///
+    /// Demonstrated failing by deleting any single `#[serde(alias = "locus_…")]`
+    /// line: the matching assertion below no longer finds it.
+    #[test]
+    fn every_live_renamed_field_carries_its_locus_alias() {
+        let schema = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/config/verge.rs"));
+
+        for (old, new) in LIVE_RENAMES {
+            assert!(
+                schema.contains(&format!("pub {new}:")),
+                "LIVE_RENAMES names `{new}`, which is no longer a declared field — update the map"
+            );
+            assert!(
+                schema.contains(&format!("alias = \"{old}\"")),
+                "`{new}` lost its `alias = \"{old}\"`, so a config written by the retired build \
+                 reads `None` for it after a cross-grade"
+            );
+        }
+
+        // No alias may exist that the map does not name: an orphan alias means a
+        // field was renamed without being added here, and the guard would not cover
+        // it. One `alias = "locus_` per live rename, and none for the retired set.
+        let alias_count = schema.matches("alias = \"locus_").count();
+        assert_eq!(
+            alias_count,
+            LIVE_RENAMES.len(),
+            "found {alias_count} `locus_` aliases but the guard knows {} — a rename was added or \
+             dropped without updating LIVE_RENAMES / RETIRED_RENAMES",
+            LIVE_RENAMES.len()
+        );
+
+        for retired in RETIRED_RENAMES {
+            assert!(
+                !schema.contains(&format!("alias = \"{retired}\"")),
+                "`{retired}` is retired and unread, so it should not carry an alias it would never \
+                 use — move it to LIVE_RENAMES if it comes back"
+            );
+        }
+    }
+
+    /// A complete predecessor file — every renamed field, plus keys the current
+    /// build removed — must parse **wholesale** and populate every live field.
+    ///
+    /// This is the answer to "does the struct deny unknown fields": it does not
+    /// (`IVerge` has no `deny_unknown_fields`), so a `v3.4.4` `verge.yaml` carrying
+    /// retired identity keys and removed theme keys deserialises rather than failing
+    /// at the first unknown key. If it denied them, a genuine predecessor file would
+    /// fail wholesale and **every alias would be unreachable** — this test would
+    /// panic on `from_str`.
+    ///
+    /// Demonstrated failing by adding `deny_unknown_fields` to `IVerge`: the removed
+    /// `theme_setting` / `locus_device_id` keys below then abort the parse.
+    #[test]
+    fn a_whole_predecessor_file_parses_and_lands_every_live_field() {
+        let stored = "activation_code: RQ-ABCD-EFGH-JKMN-T\n\
+                      device_fingerprint: abcdef\n\
+                      locus_tier: strike\n\
+                      locus_tier_server: '{\"server_port\":8445}'\n\
+                      locus_udp_relay: true\n\
+                      locus_hub_override: https://override.example\n\
+                      locus_expires_at: '2030-01-01T00:00:00Z'\n\
+                      locus_refusal_reason: none\n\
+                      locus_suspended: false\n\
+                      locus_hub_enforcement: 2\n\
+                      locus_update_offered: 3.6.0\n\
+                      locus_update_check_reason: ok\n\
+                      locus_usage: '{\"used_bytes\":1}'\n\
+                      locus_allowance_mb: 1024\n\
+                      locus_throttle_mbps: 1\n\
+                      locus_device_id: retired-but-present\n\
+                      theme_setting: dark\n\
+                      font_family: sans-serif\n\
+                      css_injection: ''\n";
+        let verge: IVerge =
+            serde_yaml_ng::from_str(stored).expect("a whole predecessor file must parse: `deny_unknown_fields` is off");
+
+        assert_eq!(verge.chrysalis_tier.as_deref(), Some("strike"));
+        assert_eq!(verge.chrysalis_udp_relay, Some(true));
+        assert_eq!(
+            verge.chrysalis_hub_override.as_deref(),
+            Some("https://override.example")
+        );
+        assert_eq!(verge.chrysalis_hub_enforcement, Some(2));
+        assert_eq!(verge.chrysalis_allowance_mb, Some(1024));
+        assert_eq!(verge.chrysalis_throttle_mbps, Some(1));
+        assert_eq!(verge.chrysalis_update_offered.as_deref(), Some("3.6.0"));
+        assert_eq!(verge.chrysalis_suspended, Some(false));
+        assert!(verge.chrysalis_usage.is_some() && verge.chrysalis_tier_server.is_some());
+    }
+
     #[test]
     fn a_complete_record_reads_back() {
         let verge = verge_with(

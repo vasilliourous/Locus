@@ -251,6 +251,20 @@ each half is useless alone — see
   root, after which **every** launch declared "already adopted" and never looked
   again. A populated legacy root is now moved aside and reported
   (`DataRootAdoption::AdoptedAside`).
+- **The repair that reaches devices already broken, and the cause nobody had
+  named** (`utils/dirs.rs`, `config/verge.rs`, 2026-11-30): two halves, and either
+  alone leaves the student on the activation screen. First, the scan now finds a
+  root under the names each side had already written —
+  `<legacy>.migrated-from-…` from the installer and `<APP_ID>.adopted-from-…` from
+  the client — because the two suffixes disagreed and *neither* read the other's.
+  Second, **the identity move renamed every persisted `locus_*` field to
+  `chrysalis_*` with no alias**, so an adopted `verge.yaml` yielded a code and a
+  fingerprint and **no tier**; `store::is_usable` refuses that, and the app asked
+  the student to activate again with their code sitting in the file. Both are
+  covered by `serde(alias)` on `IVerge` and by a scan that prefers the root
+  holding the code, displacing (never merging, never deleting) a root that holds
+  none. Reaching an already-broken device is why this half is client-side: it runs
+  on every launch and does not depend on an installer having succeeded.
 
 **Verified / structural / unverified — the three are different:**
 

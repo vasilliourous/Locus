@@ -246,10 +246,26 @@ pub struct IVerge {
     /// never send the full value to the frontend — see `cmd::chrysalis`.
     pub activation_code: Option<String>,
 
+    // ── The `locus_*` aliases, and why they are data rather than a migration ──
+    //
+    // The 2026-11-25 identity move renamed every persisted `locus_*` field to
+    // `chrysalis_*`. A `verge.yaml` written by 3.4.4 or earlier still carries the
+    // old key, and without an alias the field is simply **absent** after a
+    // cross-grade. That is not cosmetic: `chrysalis::store::is_usable` requires a
+    // tier, so an adopted root holding a perfectly good activation code reads as
+    // "not activated" — the student is shown the code screen while their code
+    // sits in the file. Whatever else goes wrong in a cross-grade, the record has
+    // to survive being read by the new build.
+    //
+    // `serde(alias)` reads either key and writes only the new one, so there is no
+    // migration step, no backfill and nothing to re-run. Add an alias only for a
+    // field that was actually renamed, and only while a pre-move `verge.yaml` can
+    // still exist.
     /// The tier the hub granted (`free`/`eco` for the free plan, `strike` for
     /// the paid one). A **frozen wire name**: the hub resolves it against
     /// `tier_configs`, so it is never renamed to match what the UI displays.
     /// The student-visible label lives in one place (`tier-badge.tsx`).
+    #[serde(alias = "locus_tier")]
     pub chrysalis_tier: Option<String>,
 
     /// The device fingerprint this code is bound to.
@@ -279,9 +295,11 @@ pub struct IVerge {
     /// arrives as one payload, is replaced as one payload, and is meaningless
     /// in pieces. A schema change on the hub side then cannot leave a partially
     /// populated config behind.
+    #[serde(alias = "locus_tier_server")]
     pub chrysalis_tier_server: Option<String>,
 
     /// Whether this tier should carry UDP over TCP.
+    #[serde(alias = "locus_udp_relay")]
     pub chrysalis_udp_relay: Option<bool>,
 
     /// An override for the hub's base URL, when the built-in one cannot be
@@ -320,6 +338,7 @@ pub struct IVerge {
     /// operator (config file, or a future console-driven push on an authenticated
     /// path), which is also why the value alone can never degrade the compiled
     /// default into something insecure.
+    #[serde(alias = "locus_hub_override")]
     pub chrysalis_hub_override: Option<String>,
 
     /// When this code lapses, exactly as the hub last told us.
@@ -336,6 +355,7 @@ pub struct IVerge {
     ///
     /// `None` means the hub told us nothing (older hub, or no expiry recorded).
     /// It does NOT mean expired, and the UI must render nothing.
+    #[serde(alias = "locus_expires_at")]
     pub chrysalis_expires_at: Option<String>,
 
     /// Why the hub last refused this device, when it refused.
@@ -355,6 +375,7 @@ pub struct IVerge {
     ///
     /// Cleared on a successful activation, so a renewed student does not keep
     /// seeing the reason their old code was refused.
+    #[serde(alias = "locus_refusal_reason")]
     pub chrysalis_refusal_reason: Option<String>,
 
     /// Whether an operator has suspended this code, with the credential kept.
@@ -375,6 +396,7 @@ pub struct IVerge {
     /// (`chrysalis::store::clear_entitlement` clears this) and
     /// `chrysalis::store::is_suspended` refuses the impossible pair on read, so the
     /// UI never has to defend against it.
+    #[serde(alias = "locus_suspended")]
     pub chrysalis_suspended: Option<bool>,
 
     /// Which version of the hub's enforcement logic last answered this device.
@@ -396,6 +418,7 @@ pub struct IVerge {
     /// The number never gates anything client-side: refusing service to a student
     /// because the operator's box is behind would be a worse defect than the one
     /// it reports.
+    #[serde(alias = "locus_hub_enforcement")]
     pub chrysalis_hub_enforcement: Option<u32>,
 
     /// The version the hub has offered this device, if any.
@@ -412,6 +435,7 @@ pub struct IVerge {
     ///
     /// `None` means nothing has been offered. It does NOT mean "up to date" — the
     /// hub may simply not have been reached yet.
+    #[serde(alias = "locus_update_offered")]
     pub chrysalis_update_offered: Option<String>,
 
     /// Why the last heartbeat did not produce an update offer, if it did not.
@@ -428,6 +452,7 @@ pub struct IVerge {
     /// Written on EVERY beat, including the healthy case (to `None`), so a
     /// problem that is fixed stops being reported. A stale reason that outlived
     /// its cause would send a student to change a setting that is already right.
+    #[serde(alias = "locus_update_check_reason")]
     pub chrysalis_update_check_reason: Option<String>,
 
     /// The last completed stage of an update install, and when it finished.
@@ -488,6 +513,7 @@ pub struct IVerge {
     /// Absence means "no window yet", which [`crate::chrysalis::usage::Usage`] starts
     /// lazily on the first reading — not "zero used", which would report a
     /// full allowance to a student mid-window.
+    #[serde(alias = "locus_usage")]
     pub chrysalis_usage: Option<String>,
 
     /// The allowance the hub last advertised, in **mebibytes**.
@@ -500,6 +526,7 @@ pub struct IVerge {
     ///
     /// `None` means the hub has never sent one — a paying tier, or an older hub.
     /// It reads as "no allowance", never as zero, so it cannot throttle anyone.
+    #[serde(alias = "locus_allowance_mb")]
     pub chrysalis_allowance_mb: Option<u64>,
 
     /// The speed a throttled free student drops to, in Mbps, as the hub last
@@ -515,6 +542,7 @@ pub struct IVerge {
     ///
     /// `None` means the hub did not send one, and the caller must apply **no**
     /// throttle — absence is not "zero speed".
+    #[serde(alias = "locus_throttle_mbps")]
     pub chrysalis_throttle_mbps: Option<u32>,
 
     // ── Retired: device identity and the recognition token ───────────────────

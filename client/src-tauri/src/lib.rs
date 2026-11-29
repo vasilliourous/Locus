@@ -273,13 +273,18 @@ pub fn run() -> std::process::ExitCode {
     // operating on the new root before the old contents moved into it.
     match utils::dirs::migrate_legacy_app_data_dir() {
         Ok(Some(adoption)) => {
-            // The logger is not installed yet, so record it on stderr as well.
+            // The logger is not installed yet, so this is recorded on stderr only.
+            //
+            // **This is the WHOLE of the user-visible surface today, and it is not
+            // in the app.** An earlier revision of this comment claimed the state
+            // was "carried to the Account page as `InstallStage::AdoptedAside`" —
+            // no such stage exists (`chrysalis/update/install.rs` has no adoption
+            // variant), so that was a requirement described as met when it was not.
+            // Making these declining states visible in the UI needs a new status
+            // field on the frozen `ChrysalisStatus` wire struct; until then the
+            // honest statement is "stderr, before the logger exists" — see
+            // `client/docs/IDENTITY-MIGRATION.md` §2.1.
             if adoption.is_side_adoption() {
-                // The data is safe but this launch is NOT using it — the current
-                // root already existed. That distinction is the whole reason the
-                // return value is a type rather than a path: it is reported here
-                // so the state is recoverable, and carried to the Account page as
-                // `InstallStage::AdoptedAside`.
                 eprintln!(
                     "[chrysalis] WARNING: a pre-Chrysalis data directory was moved aside because \
                      this app already had one: {}. If the activation code is missing, it is in the \
