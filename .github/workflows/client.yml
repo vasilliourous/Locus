@@ -794,6 +794,15 @@ jobs:
       # that is GREEN TODAY and fails the moment someone adds a dependency that
       # nothing imports, which is the defect class that actually accumulated.
       #
+      # 2026-11-29: the FILES class is now clean — the 36 inherited unreferenced
+      # files (the whole `uri-parser/` tree, 15 dead `use-*` hooks,
+      # `webdav-status.ts`, `scroll-top-button.tsx` and five stray utils) were
+      # deleted, so `files` joins the gate. `devDependencies` too: the one report
+      # was `playwright`, which IS used by `.harness/` — a scope gap in knip.json,
+      # now fixed, not a dead dependency. Exports/types stay ungated until those
+      # classes are closed; adding a class here as it is cleaned is how the gate
+      # grows without ever being red.
+      #
       # `unresolved` and `unlisted` are included on purpose: they catch a package
       # that IS imported and NOT declared, which breaks a clean `pnpm install`
       # rather than merely bloating one.
@@ -822,8 +831,8 @@ jobs:
         # than a dependency that merely bloats one.
         run: |
           set -euo pipefail
-          out=$(pnpm exec knip --include dependencies,unlisted,unresolved --no-exit-code 2>&1)
-          if printf '%s\n' "$out" | grep -qE '^(Unused dependencies|Unused devDependencies|Unlisted|Unresolved) '; then
+          out=$(pnpm exec knip --include dependencies,devDependencies,unlisted,unresolved,files --no-exit-code 2>&1)
+          if printf '%s\n' "$out" | grep -qE '^(Unused dependencies|Unused devDependencies|Unlisted|Unresolved|Unused files) '; then
             printf '%s\n' "$out"
             echo "::error::package.json declares something nothing imports, or imports something it does not declare. See client/knip.json."
             exit 1
