@@ -143,4 +143,63 @@ section_10() {
         printf '%s\n' "$COUNT_HITS" | sed 's/^/         /'
         bad "Delete the number, keep the rule. See docs/operate/CLAIMS.md §4."
     fi
+
+    # ─────────────────────────────────────────────────────────────
+    # The SAME count, written as a WORD.
+    #
+    # WHY THIS EXISTS: the digital pattern above cannot see it. `DOC-AUDIT.md`
+    # records the incident — a live document said "three version sites" while the
+    # bump set had grown to five, and survived three overhaul passes. Every guard
+    # was green, because *three* is a word and the pattern matched `\b[0-9]+\b`.
+    # A check that cannot see the defect it exists for reads exactly like one that
+    # passed.
+    #
+    # DELIBERATELY NARROW. §7's lesson is that a guard which cries wolf is worse
+    # than no guard, so this does NOT flag word-numbers in general — "two names",
+    # "one block" is ordinary prose and mostly true. It fires only where a
+    # word-number is followed by a NOUN FROM A CLOSED SET of things that are
+    # mechanically countable in this tree and therefore drift.
+    #
+    # THE SET WAS NARROWED ON FIRST RUN, which is the point of running it against
+    # real prose before keeping it. The first version also matched `checks`,
+    # `tests` and `hooks`, and produced six findings of which FOUR were correct
+    # sentences: OPS.md's "the Overview's four checks" enumerates all four inline,
+    # and CI-CD.md's "the three tests that prove …" names them. A count that is
+    # spelled out beside the things it counts cannot drift — it is self-verifying.
+    # The two real findings were "identical in all six hooks" (10 hooks exist) and
+    # the fact that no noun list catches a number whose noun is on the next line.
+    #
+    # So the surviving nouns are the ones that are counted SOMEWHERE ELSE and
+    # never enumerated at the point of use:
+    #
+    #   sections            check-consistency.sh's own section count
+    #   assertions          the consistency scripts' internal totals
+    #   version sites       state.toml's [client.version_sites]
+    WORD_NUM='(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fifteen|twenty)'
+    WORD_COUNT_NOUN='(sections|assertions|version sites)'
+    WORD_HITS=$(cd "$REPO" && printf '%s\n' "$DOCS_TO_SCAN" | while read -r f; do
+        [ -n "$f" ] || continue
+        case "$f" in
+            docs/reference/DOC-AUDIT.md|docs/business/redesign/implementation/*) continue ;;
+            # STILL-OPEN.md is where the RULE itself is stated ("link it, never
+            # restate the count"), and the rule cannot be understood without the
+            # numbers it is about — the same self-quoting trap as `guard_self.py`:
+            # a rule that must name what it bans. It names both sets and says which
+            # is which, which is precisely the explanation a bare restatement
+            # lacks. Its neighbours in that file are ordinary prose and still scan.
+            docs/reference/STILL-OPEN.md) continue ;;
+        esac
+        grep -nEi "\b${WORD_NUM}[ -](${WORD_COUNT_NOUN})\b" "$f" 2>/dev/null \
+            | sed "s|^|$f:|"
+    done)
+
+    if [ -z "$WORD_HITS" ]; then
+        ok "no live document states a count of guards/tests/sections as a word"
+    else
+        warn "these live documents state a countable fact as a word (§10 cannot recompute it):"
+        printf '%s\n' "$WORD_HITS" | sed 's/^/         /'
+        warn "Write the digit and link the command that recomputes it (a guard count is"
+        warn "'check-consistency.sh' §N; a test count is 'cargo test'). A word-number is"
+        warn "invisible to the pattern above and drifts the same way a digit does."
+    fi
 }

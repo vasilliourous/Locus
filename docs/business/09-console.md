@@ -98,6 +98,36 @@ this" permanently unanswerable rather than merely inconvenient.
   well as the code. Finding a student by name was impossible before, which made
   every renewal start with guessing.
 
+### 9.1.1 Bulk term and bulk expiry (Q2)
+
+Ticking any row reveals a **bulk bar**. It offers two operations and refuses a
+third by design.
+
+| Control | What it does | Undo |
+|---|---|---|
+| **Term** + `Set term on N` | `codes.set-term` once per ticked code, with the typed day count (`0` = never expires) | Set it back |
+| **Expiry** + `Set expiry` / `Clear expiry` | `codes.expire` once per ticked code — a date, or `''` for never | Pick another date, or clear it |
+| **Delete N** | Deletes only the ticked rows the hub would actually accept — the count is the eligible subset, not the selection | **None.** An audit entry is kept but the code is gone |
+
+**One round-trip per code, no batch endpoint.** Both operations are reversible
+and neither disturbs a connected client, so reusing the audited `codes.set-term`
+and `codes.expire` actions avoids a second implementation of their rules. There
+is **no confirmation step**, because setting the value back *is* the undo.
+
+**Bulk *state* change is not built and not stubbed.** Release, stop and
+reactivate are per-code decisions that evict a device; doing them across a
+selection would cut off twenty students in one click for one operator's mistake,
+and "reversible by overriding back" holds for one code, not for twenty. Declined
+by the owner ([`../operate/LOOSE-ENDS.md`](../operate/LOOSE-ENDS.md) LE-502).
+
+**Every ticked row is selectable, whatever its state** — including `released`.
+The tick used to mean *delete*, so a row the batch would refuse had to be
+untickable; now it also means *set term/expiry*, which applies to any code, and
+disabling it would disable a control that works. Eligibility therefore travels
+with each **action**: the bulk bar's term and expiry buttons are disabled until a
+value is typed, and **Delete** stays disabled when nothing selected is
+deletable. (I5: no control that cannot do anything looks armed.)
+
 ## 9.2 `codes.generate` — the business's minting press
 
 Accepts: `count` (1–500), `tier`, **`term_days`**, `term_kind`, `expires_at`,

@@ -63,10 +63,18 @@ The honest summary: the *enforcement* works end to end; the *purchase* does not.
 | **Operator control of the allowance from the console** | **NOT BUILT.** The value is in the hook, so it is changeable without a release but not from the console UI ([`09-console.md`](09-console.md) §9.3). |
 | **Whether the throttle actually slows a real connection** | **NOT APPLICABLE, restated 2026-11-23.** There is no client-side slowdown to verify: the ceiling is the hub's `tc` class, which is already in force. What *is* unverified is the gate itself — that a real device crossing the allowance is refused on the next connect — because that needs a live hub and a spent code ([`../reference/STILL-OPEN.md`](../reference/STILL-OPEN.md)). |
 
-> **All of this is inert on the hub until `setup.sh` re-runs**, because the hub
-> deploys from `/root/server/` rather than from this repo. A heartbeat whose
-> response lacks `free_allowance_mb` is proof the hook is still stale. The
-> *client* half is live as soon as the matching version installs.
+> **Inert until the hooks are deployed.** The hub runs its own copy from
+> `/root/server/`, not this checkout, so a merge alone changes nothing a student
+> feels. `server/scripts/deploy.sh` is the routine path (diff-based, atomic,
+> verifies afterwards); `setup.sh` re-runs remain how a blank VPS is provisioned
+> and how a drifted `/root/server/` is restored. `deploy.sh` stages its upload
+> under `/root/server/`, so a later `setup.sh` re-run does not revert it. A
+> heartbeat whose response lacks `free_allowance_mb` is proof the hook is still
+> stale. The *client* half is live as soon as the matching version installs.
+>
+> **As of 2026-11-29 the deployed hooks match this tree** — all 10 in sync, and
+> the free-tier/override work is therefore live rather than merely merged
+> ([`../operate/CLAIMS.md`](../operate/CLAIMS.md) A39).
 
 See [`18-open-items.md`](18-open-items.md) for the implementation items.
 

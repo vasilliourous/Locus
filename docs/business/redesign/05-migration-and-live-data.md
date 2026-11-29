@@ -28,6 +28,18 @@ Two things make this migration different from a normal schema change:
    under `/root/server/`, never experiment on the live hooks."*
    Deployment is via `scp` + `setup.sh` (`server/setup.sh:4-5`).
 
+   > **Updated 2026-11-29.** `setup.sh` is still how a **blank** VPS is
+   > provisioned, but routine changes to a running hub no longer go through a
+   > bare `scp`. `server/scripts/deploy.sh` is the path: it diffs, uploads
+   > atomically (a hook lands as `.new` and is `install`-ed into place, so a
+   > half-written hook is never loaded), restores `pocketbase:pocketbase`
+   > ownership, restarts only when something changed, and stages the copy under
+   > `/root/server/` so a later `setup.sh` re-run cannot revert it. The
+   > no-staging-environment constraint above is **unchanged** — `deploy.sh` is
+   > idempotent and verifiable, not a sandbox. Procedure:
+   > [`../../operate/DEPLOY.md`](../../operate/DEPLOY.md) §"Routine changes to a
+   > running hub".
+
 Any change that shortens a paying student's remaining term is a **refund or a
 lost customer**, and it is the failure mode most likely to be caused by a
 careless implementation of [`02-term-and-renewal.md`](02-term-and-renewal.md).

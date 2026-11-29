@@ -209,6 +209,7 @@ The document is valid YAML and every unit test passed; only running the real eng
 | `uot_port` (hub) ↔ `server_port_uot` (client) | The hub passes the tier config through verbatim; deployed clients read `uot_port`. Tolerance lives on the client side |
 | `download_<platform>` (record) → `update_<platform>` (heartbeat) | Historical, and now load-bearing: deployed clients read `update_linux` |
 | platform key `macos_intel` ↔ filename `<product>-darwin-amd64.app.tar.gz` | CI produces `darwin-*`; the hub resolves by that exact name. The product infix is `productName`, so it moved with the 2026-11-25 rename — the *asymmetry* (macos key, darwin file) did not |
+| `probe_capable` (heartbeat request, boolean) | **Additive, request-only, and absence is an answer.** This build sends `true` (it runs the session probe). A build that predates the field sends nothing and the hub writes nothing, so the console reads `unknown` — never `unsupported`. A NULL bool column would have collapsed "never reported" into "cannot", marking the whole installed fleet unsupported, which is why the hub stores it as text. Do not default it to `false` |
 
 ### The `204` on `/api/update`
 

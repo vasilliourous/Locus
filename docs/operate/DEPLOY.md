@@ -508,7 +508,7 @@ After deployment, verify:
 > **Consistency check:** `setup.sh` also runs
 > `server/scripts/check-consistency.sh` **before** any module, and CI runs it on
 > every push. It checks the source, not the host: that the platform-key list is
-> identical in all six hooks, that frozen wire names (`uot_port`,
+> identical in every hook that carries one, that frozen wire names (`uot_port`,
 > `update_<platform>`) are still emitted and still read, that every field a hook
 > writes exists in the schema, that the cipher is defined only once, and that no
 > tracked path contains `:` (which breaks the Windows checkout entirely).

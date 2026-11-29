@@ -39,6 +39,26 @@ somewhere:
 reads exactly like a guard that passed. Extending it to spelled-out numbers where
 the sentence also names the version sites is the highest-leverage guard change left.
 
+> **CLOSED 2026-11-29.** §10 now has a second pattern for word-numbers, and it is
+> narrow on purpose. It fires only where a word-number is followed by a noun from
+> a closed set of things counted *elsewhere and never enumerated at the point of
+> use* — `sections`, `assertions`, `version sites`. The first draft also matched
+> `checks`, `tests` and `hooks` and produced six findings of which **four were
+> correct sentences** (OPS.md's "the Overview's four checks" lists all four
+> inline; CI-CD.md's "the three tests that prove …" names them). A count spelled
+> out beside the things it counts cannot drift — it verifies itself — so those
+> nouns were removed. **Observed failing** on a planted line in `CONTEXT.md`
+> before being kept; it found `DEPLOY.md`'s "identical in all six hooks" (10
+> hooks exist, 4 carry the list) and two "ALL FIVE version sites" restatements
+> that now link `[client.version_sites]`.
+>
+> What it still cannot see, and why that is acceptable: a count whose noun is on
+> the next line, and a correct sentence whose number is simply *wrong*. The first
+> is the price of not crying wolf; the second is the class §54 compares and
+> nothing general can.
+
+*No longer the highest-leverage gap; see the two scope incidents below.*
+
 *That is no longer the highest-leverage gap.* As of 2026-11-22 the larger one was
 **scope, not vocabulary**: root `*.md` sat outside §8's, §10's and §28's walks, so
 the front door was orphaned and unguarded while §28 printed a completeness claim
@@ -89,5 +109,12 @@ separately.
   skipped. Treat every procedure there as "true as written, unconfirmed against a
   running box".
 
-*Revised 2026-11-22. When this page and the code disagree, the code wins and this
-page is the bug.*
+*Revised 2026-11-29 (the box caveat below no longer holds; the rest was not
+re-audited). As of this date the hub is reachable and was measured: all 10 hooks
+in sync, the served console bundle byte-identical to this tree's build
+([`../operate/CLAIMS.md`](../operate/CLAIMS.md) A39). That confirms the **deploy**
+procedures by observation. It does **not** confirm the host's other services —
+shadowsocks units, tc shaping, the UoT listeners, Caddy site blocks and
+certificates (A11/A12/A13/A16/A17) were not re-run after the hub was rebuilt, so
+"the box is whole" remains unverified. Revised 2026-11-22. When this page and the
+code disagree, the code wins and this page is the bug.*
