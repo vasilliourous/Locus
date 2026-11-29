@@ -63,7 +63,6 @@
     "@tauri-apps/plugin-http": "~2.6.0",
     "@tauri-apps/plugin-opener": "2.5.5",
     "ahooks": "^3.9.7",
-    "cidr-block": "^2.3.0",
     "dayjs": "1.11.23",
     "foxact": "^0.3.4",
     "foxts": "^5.4.2",

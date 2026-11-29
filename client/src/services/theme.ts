@@ -87,7 +87,10 @@ export const chrysalisTheme = buildTheme()
  * It used to be reachable from a `theme_setting` change; that preference had no
  * reader and is gone (2026-11-23).
  */
-export const applyTheme = (theme: MuiTheme = chrysalisTheme) => {
+// Not exported: `applyThemeWhenReady` is the only caller, and it is the one
+// `main.tsx` uses. An exported variant advertised a second entry point that
+// skips the retry.
+const applyTheme = (theme: MuiTheme = chrysalisTheme) => {
   // Guarded rather than assumed. This module is imported by the palette test,
   // which runs under Node with no DOM, so an unguarded `document` would make the
   // guard itself unimportable. Calling it before the document exists is a no-op
