@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 
 import { describe, expect, it } from 'vitest'
@@ -203,6 +203,8 @@ describe('no finished surface ships in English', () => {
 
       for (const locale of targetLocales) {
         it(`${surface}: ${locale}/${file} is translated, not English`, () => {
+          // (guard for dots in keys lives below; see "no key hides a dot")
+          // (guard for dots in keys lives below; see "no key hides a dot")
           const translated = leaves(read(locale, file))
           const untranslated = subject.filter((key) => {
             const value = english.get(key) as string
@@ -224,6 +226,86 @@ describe('no finished surface ships in English', () => {
           ).toEqual([])
         })
       }
+    }
+  }
+})
+
+/**
+ * No key may conceal a period.
+ *
+ * # The defect this catches, which neither check above can
+ *
+ * i18next treats `.` in a key as a path separator. A leaf literally named
+ * `"probe.run"` is therefore addressable only as `...probe.run`, and only if a
+ * sibling node `probe` exists — which it does not, because the other `probe.*`
+ * entries are *also* flat leaves. So `t('home.components.connection.account.probe.run')`
+ * resolves `account.probe` to `undefined` and hands back **the key string as
+ * the rendered text**.
+ *
+ * This happened on 2026-11-29 (`b25cd75`, "probe legibility"), to nine keys in
+ * all thirteen bundles. The parity check above passed throughout: it compares
+ * flattened key SETS, and `account.probe.run` flattens identically whether the
+ * key is stored flat or nested — the two spellings are indistinguishable to it.
+ * `prose:apply` was the only thing that noticed, and only as "the manifest has
+ * drifted", which is the wrong cause and suggests regenerating the manifest.
+ * `prose-manifest.mjs` regenerates happily from the same broken tree.
+ *
+ * # Why the rule, not a per-key list
+ *
+ * The failure is not about `probe`. Any key with a dot in a segment is
+ * unaddressable, so the assertion is structural and needs no maintenance: a key
+ * that parses as a path is the invariant, and the segment count is what a dot
+ * breaks.
+ */
+describe('no key hides a dot', () => {
+  const files = readdirSync(path.join(LOCALES, SOURCE))
+    .filter((f) => f.endsWith('.json'))
+    .sort()
+
+  it('finds bundles to walk', () => {
+    // A guard whose subject list is empty passes silently.
+    expect(files.length).toBeGreaterThan(0)
+  })
+
+  for (const locale of readdirSync(LOCALES).sort()) {
+    for (const file of files) {
+      const full = path.join(LOCALES, locale, file)
+      if (!existsSync(full)) continue
+      const json = read(locale, file)
+
+      it(`${locale}/${file} has no dotted key segments`, () => {
+        // Walk the object by its OWN structure, testing each segment. `flatten`
+        // cannot see this: it joins with `.`, so a segment that already contains
+        // a dot is indistinguishable from nesting — the very ambiguity that hid
+        // the defect.
+        const offenders: string[] = []
+        const walk = (node: Json, prefix: string): void => {
+          if (
+            node === null ||
+            typeof node !== 'object' ||
+            Array.isArray(node)
+          ) {
+            return
+          }
+          for (const [key, value] of Object.entries(node)) {
+            const here = prefix ? `${prefix}.${key}` : key
+            if (key.includes('.')) offenders.push(here)
+            walk(value as Json, here)
+          }
+        }
+        walk(json, '')
+
+        expect(
+          offenders,
+          `${locale}/${file} stores ${offenders.length} key(s) whose name ` +
+            `contains a dot (${offenders.slice(0, 4).join(', ')}${
+              offenders.length > 4 ? ', …' : ''
+            }). i18next reads a dot as a path separator, so such a key is ` +
+            `unaddressable and \`t()\` falls back to rendering the key string ` +
+            `on screen. Nest the key instead (e.g. \`"probe.run"\` → ` +
+            `\`probe: { run: … }\`).`,
+        ).toEqual([])
+      })
     }
   }
 })
