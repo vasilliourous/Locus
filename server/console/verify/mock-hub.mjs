@@ -219,6 +219,27 @@ const release = {
   },
 }
 
+// Luhn-mod-N over the code body, byte-identical to admin_console.pb.js and the
+// client's luhn.go. Import validates it, so a mock that only checked length
+// would accept codes the hub rejects (and vice versa).
+const CODE_CHARSET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+const CODE_N = CODE_CHARSET.length
+function codeChecksum(body) {
+  let sum = 0
+  let alt = false
+  for (let i = body.length - 1; i >= 0; i--) {
+    let v = CODE_CHARSET.indexOf(body[i])
+    if (v < 0) return null
+    if (alt) {
+      v *= 2
+      if (v >= CODE_N) v = v - CODE_N + 1
+    }
+    sum += v
+    alt = !alt
+  }
+  return CODE_CHARSET[(CODE_N - (sum % CODE_N)) % CODE_N]
+}
+
 const server = http.createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Headers', '*')
@@ -355,6 +376,70 @@ const server = http.createServer((req, res) => {
         return send({ tiers })
       case 'releases.get':
         return send({ release })
+      // ── The settings panels' writers ──
+      //
+      // These were MISSING from the stand-in, so the Tiers / Releases /
+      // Maintenance panels answered "unknown action" and every save in them
+      // looked like a UI failure. Added 2026-11-29 while tracing the adjacent
+      // surfaces control-by-control (LE-406). Each mirrors its handler's
+      // VALIDATION as well as its effect, because the validation is what an
+      // operator meets.
+      case 'tiers.update': {
+        const t = tiers.find((x) => x.tier === String(body.tier || '').trim())
+        if (!t) return fail(404, 'Tier not found')
+        if (body.server_port !== undefined) {
+          const p = Number(body.server_port)
+          if (!Number.isInteger(p) || p < 1 || p > 65535) return fail(400, 'server_port must be 1-65535')
+          t.server_port = p
+        }
+        if (body.uot_port !== undefined) {
+          const u = Number(body.uot_port)
+          if (!Number.isInteger(u) || u < 0 || u > 65535) return fail(400, 'uot_port must be 0-65535')
+          t.uot_port = u === 0 ? 0 : u
+        }
+        if (body.server !== undefined && String(body.server).trim()) t.server = String(body.server).trim()
+        if (body.method !== undefined && String(body.method).trim()) t.method = String(body.method).trim()
+        if (body.hub_alias !== undefined) t.hub_alias = String(body.hub_alias).trim()
+        if (body.active !== undefined) t.active = !!body.active
+        if (body.udp_relay !== undefined) t.udp_relay = !!body.udp_relay
+        return send({ tier: t })
+      }
+      case 'releases.publish': {
+        const v = String(body.version || '').trim().replace(/^v/, '')
+        if (!v) return fail(400, 'version is required')
+        if (!/^[0-9]+\.[0-9]+\.[0-9]+/.test(v)) return fail(400, 'version must look like 1.2.3')
+        release.version = v
+        return send({ version: v })
+      }
+      case 'releases.set': {
+        const v = String(body.version || '').trim().replace(/^v/, '')
+        if (!v) return fail(400, 'version is required')
+        if (!/^[0-9]+\.[0-9]+\.[0-9]+/.test(v)) return fail(400, 'version must look like 1.2.3')
+        release.version = v
+        release.active = body.active === undefined ? true : !!body.active
+        return send({ release })
+      }
+      case 'codes.import': {
+        const items = body.codes
+        if (!items || typeof items.length !== 'number') return fail(400, 'codes must be an array')
+        if (items.length === 0) return fail(400, 'codes is empty')
+        if (items.length > 500) return fail(400, 'at most 500 codes per import')
+        const created = [], rejected = [], skipped = []
+        for (const entry of items) {
+          const raw = String((entry && entry.code) || '').trim().toUpperCase()
+          if (!raw) { rejected.push({ code: '(empty)', reason: 'no code' }); continue }
+          const flat = raw.replace(/-/g, '')
+          if (flat.length !== 15) { rejected.push({ code: raw, reason: 'not in RQ-XXXX-XXXX-XXXX-C form' }); continue }
+          if (codeChecksum(flat.substring(0, 14)) !== flat.substring(14)) {
+            rejected.push({ code: raw, reason: 'checksum does not match (Luhn)' })
+            continue
+          }
+          const existing = codes.find((c) => c.code === raw)
+          if (existing) { skipped.push(raw); continue }
+          created.push(raw)
+        }
+        return send({ created, skipped, rejected, remapped: [], servable_tiers: tiers.filter((t) => t.active).map((t) => t.tier) })
+      }
       case 'codes.renew': {
         const c = codes.find((x) => x.code === String(body.code || '').toUpperCase())
         if (!c) {
