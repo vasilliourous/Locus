@@ -158,6 +158,13 @@ reading taken against the current tree.
 
 ## The 2026-11-25 name move shipped in the repo, and three things did not travel with it
 
+> **Status 2026-11-29: three of the four are done.** The hub's hooks and the
+> release fetcher were deployed and verified in sync; `CHRYSALIS_UPDATE_KEY` was
+> created after confirming the local key is byte-identical to the compiled
+> `plugins.updater.pubkey`. **Only the bundle key entry is still open**, because
+> the entry name lives inside the age ciphertext and retiring the alias needs the
+> passphrase. Indexed as LE-404 in `operate/LOOSE-ENDS.md`.
+
 **Added 2026-11-25.** The artefact filenames, the app identity, the signing-secret
 name and the bundle key entry all moved in the tree. **None of that reaches a
 deployed system by being committed**, and each item below is an action the
@@ -166,9 +173,9 @@ repository cannot perform. Listed here so the next person does not read a green
 
 | What | Why the repo is not enough | How to close it |
 |---|---|---|
-| **The hub's hooks** | the hub runs its **own copy** from `/root/server/`. The bootstrap header is accepted under both spellings *in this tree*; a deployed hub that predates it reads only `x-locus-bootstrap`, so a new client's header is absent and **every tunnelled client shares one rate-limit bucket** — no error, just a silent loss of the protection | `bash server/scripts/hooks-sync.sh` to diff, then deploy; verify two devices on one network do **not** share a bucket |
-| **The hub's release fetcher** | `fetch-release.py` ALSO runs from `/root/server/scripts/`, as its own copy, and it is the only thing that can publish a release. The dual-name resolver (`LEGACY_PLATFORMS`, the legacy installer/zip templates) is inert on the hub until this is deployed — so the hub would refuse a `chrysalis-*` release as missing its assets. It has its own sync path, separate from the hooks | `bash server/scripts/hooks-sync.sh --fetch-service --dry-run`, then without `--dry-run`. **Both sync steps are required**; doing only the hooks leaves the fetcher on the old resolver |
-| **The signing secret** | Actions secrets are write-only and per-repository. The workflow reads **both** `CHRYSALIS_UPDATE_KEY` and `LOCUS_UPDATE_KEY`, so nothing is broken either way — but the alias never retires until someone creates the new name | `gh secret set CHRYSALIS_UPDATE_KEY …`, then `gh secret list`; remove the alias half of the `env:` mapping in a later commit |
+| ~~**The hub's hooks**~~ **DONE 2026-11-29** | the hub runs its **own copy** from `/root/server/`. The bootstrap header is accepted under both spellings *in this tree*; a deployed hub that predates it reads only `x-locus-bootstrap`, so a new client's header is absent and **every tunnelled client shares one rate-limit bucket** — no error, just a silent loss of the protection | `bash server/scripts/hooks-sync.sh` to diff, then deploy; verify two devices on one network do **not** share a bucket |
+| ~~**The hub's release fetcher**~~ **DONE 2026-11-29** | `fetch-release.py` ALSO runs from `/root/server/scripts/`, as its own copy, and it is the only thing that can publish a release. The dual-name resolver (`LEGACY_PLATFORMS`, the legacy installer/zip templates) is inert on the hub until this is deployed — so the hub would refuse a `chrysalis-*` release as missing its assets. It has its own sync path, separate from the hooks | `bash server/scripts/hooks-sync.sh --fetch-service --dry-run`, then without `--dry-run`. **Both sync steps are required**; doing only the hooks leaves the fetcher on the old resolver |
+| ~~**The signing secret**~~ **DONE 2026-11-29** | Actions secrets are write-only and per-repository. The workflow reads **both** `CHRYSALIS_UPDATE_KEY` and `LOCUS_UPDATE_KEY`, so nothing is broken either way — but the alias never retires until someone creates the new name | `gh secret set CHRYSALIS_UPDATE_KEY …`, then `gh secret list`; remove the alias half of the `env:` mapping in a later commit |
 | **The bundle key entry** | the key name lives inside the committed age ciphertext. Both scripts accept either spelling, so both generations work — but `LOCUS_UPDATE_KEY_B64` only disappears on a re-encrypt | `secrets-encrypt.sh` with the passphrase, after editing the plaintext; the extractor warns while a host is still on the alias |
 
 **Also not closed by this change, on purpose:**
