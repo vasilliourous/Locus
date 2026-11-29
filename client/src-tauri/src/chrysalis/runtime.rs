@@ -991,6 +991,84 @@ mod tests {
     /// The sentences are NOT retyped here: they are read out of
     /// `heartbeat.pb.js`, so a hub-side reword fails this test rather than
     /// silently sending every deployed client down the credential-deleting path.
+    /// The hub's REAL bytes, captured from the deployed hub on 2026-11-29, must
+    /// deserialise into the client's own structs and take the right branch.
+    ///
+    /// # Why captured bytes and not a hand-written fixture
+    ///
+    /// `STILL-OPEN.md` ("the contract lock records names, not shapes") names the
+    /// gap: the wire contract asserted that `POST /api/heartbeat` EXISTS on both
+    /// sides, and never that what the hook RETURNS deserialises into
+    /// `HeartbeatResponse`. A field the hook stops sending then fails at the
+    /// client, in the field, with no test anywhere — which is the
+    /// `enforcement_version`/`codes.bound` class, one layer out.
+    ///
+    /// These fixtures are transcripts, not authored JSON: `/api/activate`,
+    /// `/api/heartbeat` (200, 403, 410) and `/api/session-probe` were called
+    /// against the live hub and the bodies saved verbatim (password redacted,
+    /// hostname and device id neutralised). Re-capture with
+    /// `docs/business/redesign/implementation/09-live-test-2026-11-29.md`.
+    ///
+    /// What it pins, in order of how much it would hurt to lose:
+    ///
+    ///   1. A live 200 deserialises and is `is_ok()` — a shape drift here would
+    ///      make every beat `Unreachable` and eventually lapse the tunnel.
+    ///   2. A live **403** classifies as a refusal whose reason CONTAINS
+    ///      "suspended", so `handle_refusal` keeps the credential. The opposite
+    ///      is a permanent lock-out for a code an operator released.
+    ///   3. A live 410 does NOT read as a suspension — an expiry deletes the
+    ///      credential, which is the intended end of a lapsed subscription.
+    #[test]
+    fn the_hubs_real_responses_deserialise_into_the_clients_structs() {
+        use crate::chrysalis::heartbeat::classify_response;
+
+        let hb_ok = include_str!("../../tests/fixtures/hub/heartbeat_ok.json");
+        let outcome = classify_response(200, hb_ok);
+        match &outcome {
+            BeatOutcome::Ok(parsed) => {
+                assert!(
+                    parsed.is_ok(),
+                    "a live 200 heartbeat must be is_ok(): status {:?}",
+                    parsed.status
+                );
+                assert_eq!(parsed.tier.as_deref(), Some("strike"), "tier must survive the wire");
+                assert!(parsed.udp_relay, "udp_relay must survive the wire");
+                let cfg = parsed.server_config.as_ref().expect("server_config must deserialise");
+                assert_eq!(cfg.server_port, 8445, "server_port must be the hub's port");
+                assert!(
+                    !cfg.password.is_empty(),
+                    "password must be present or the client cannot build a tunnel"
+                );
+                // The three-shape expiry: a live date must be `Some(Some(date))`,
+                // not the collapsed `Option<String>` that once lost a cleared date.
+                assert!(
+                    matches!(parsed.expires_at, Some(Some(ref d)) if d.starts_with("2026-12-29")),
+                    "a live expiry must arrive as Some(Some(date)), got {:?}",
+                    parsed.expires_at
+                );
+            }
+            other => panic!("a live 200 heartbeat must classify as Ok, got {other:?}"),
+        }
+
+        let hb_suspended = include_str!("../../tests/fixtures/hub/heartbeat_suspended.json");
+        match classify_response(403, hb_suspended) {
+            BeatOutcome::Refused { reason } => assert!(
+                is_suspension(&reason),
+                "a live 403 sentence MUST read as a suspension so the credential is kept; got {reason:?}"
+            ),
+            other => panic!("a live 403 must classify as Refused, got {other:?}"),
+        }
+
+        let hb_expired = include_str!("../../tests/fixtures/hub/heartbeat_expired.json");
+        match classify_response(410, hb_expired) {
+            BeatOutcome::Refused { reason } => assert!(
+                !is_suspension(&reason),
+                "a live 410 (expired) must NOT read as a suspension — an expiry ends the subscription; got {reason:?}"
+            ),
+            other => panic!("a live 410 must classify as Refused, got {other:?}"),
+        }
+    }
+
     #[test]
     fn the_release_eviction_the_hub_sends_reaches_the_suspension_path() {
         let hook = std::fs::read_to_string(

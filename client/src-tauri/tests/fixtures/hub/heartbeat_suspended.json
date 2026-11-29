@@ -1,0 +1,6 @@
+{
+  "code": 403,
+  "message": "Account suspended \u2014 fixture capture",
+  "suspended": true,
+  "suspended_reason": "fixture capture"
+}
