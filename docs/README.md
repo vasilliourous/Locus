@@ -156,6 +156,7 @@ that the client keeps in a machine store —
 | [`business/redesign/implementation/06-verification.md`](business/redesign/implementation/06-verification.md) | design-record | Verification — the commands, and what each one proves. |
 | [`business/redesign/implementation/07-console-operability-report.md`](business/redesign/implementation/07-console-operability-report.md) | design-record | **Console operability audit** — R1–R11 / I1–I9, measured, with the seams and the one blocked acceptance test. |
 | [`business/redesign/implementation/08-stage3-repo-wide-operability.md`](business/redesign/implementation/08-stage3-repo-wide-operability.md) | design-record | **Stage 3 repo-wide audit** — claim audit, R12–R19, guard meta-audit, semantics tables, deploy parity. |
+| [`business/redesign/implementation/09-live-test-2026-11-29.md`](business/redesign/implementation/09-live-test-2026-11-29.md) | design-record | **Live test on the hub** — three defects found and fixed on the running system, and what was deployed. |
 | [`business/redesign/archive/`](business/redesign/archive/) | retired | Device binding: the design that was **removed, not shipped**. Folder carries the status. |
 
 ## The client's own documents — `client/docs/`

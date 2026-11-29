@@ -309,12 +309,22 @@ sold-then-un-pinned code (the guard's fixture **could not represent** the state 
 class **B2/fixture fidelity**), and the untested default Stop path (the stand-in
 hub **did not implement** `codes.kick` — class **B2/fixture fidelity**).
 
+**A sixth, found on the live hub (2026-11-29, `09-live-test-2026-11-29.md`):**
+**stub fidelity.** The harnesses drove a stub whose `collection()` answered
+`fields.getByName`, so `setIfPresent` returned true here while writing **nothing**
+on PocketBase 0.22.21 (which has `schema.getFieldByName`). Three operator-facing
+behaviours were inert — release never evicted, the probe never saw an override,
+`first_seen_at` was never written — and every check passed. A stub that is kinder
+than the runtime is a stub that hides the runtime's bugs. The stubs now mirror
+0.22.21 and §72 refuses the source pattern.
+
 **The general lesson, named so it is checkable:** a suite that only asserts
 "the thing I built is there and moves a badge" is blind to (i) an absent feature,
 (ii) redundant work, (iii) two definitions drifting, (iv) a wrong citation, and
-(v) a fixture too narrow to hold the failing state. §68–§71 and the mock's
-`codes.kick` close one instance of each; LE-406 records the remaining breadth
-(adjacent surfaces) as a gap, not a pass.
+(v) a fixture too narrow to hold the failing state, and (vi) a stub that
+disagrees with the runtime. §68–§71, §72 and the mock's `codes.kick` close one
+instance of each; the live hub test (`09-live-test-2026-11-29.md`) is what caught
+(vi). LE-406 records the remaining breadth (adjacent surfaces) as a gap, not a pass.
 
 ---
 
@@ -337,7 +347,7 @@ unchanged unless noted. New rows are R12–R19.
 | R4a | `in term → released` | unchanged | A: I2, §67 | DONE |
 | R4b | `unclaimed → in term` | unchanged | A | DONE |
 | R4c | Hub **and** client reflect it | hub A / device B | A / B | DONE(A), B deferred |
-| R4d | Owner's acceptance: device lands on stopped page | chain proven link by link | A; B unrun | PARTIAL (LE-302) |
+| R4d | Owner's acceptance: device lands on stopped page | **hub half proven live 2026-11-29** (403 + `Account suspended —` sentence, probe override, reactivate clears); device hop still unrun | **B (hub)** / B (device) unrun | PARTIAL (LE-302, narrowed) |
 | R4e | Release sets a probe-readable flag the next run alerts on | flag lifecycle now proven both ways | A: §70 | DONE |
 | R4f | No new transport | none | A | DONE |
 | R5a | "last four characters" gone | unchanged | A | DONE |
@@ -388,7 +398,7 @@ unchanged unless noted. New rows are R12–R19.
 | **R17a** | Repo = deployed, checksummed | 8 in sync, 2 drift, diffs shown | **A (live hub read)** | DONE |
 | **R17b** | Sync path includes restart | `deploy.sh` restarts + verifies; `hooks-sync.sh` restarts | A (source) | DONE |
 | **R17c** | Parity check documented & repeatable | `OPS.md` "deploy parity" | A | DONE |
-| **R17d** | Close the drift | not deployed this pass | — | OPEN (LE-301) |
+| **R17d** | Close the drift | **deployed 2026-11-29**: hooks + console; `deploy.sh --check` → all 10 in sync; served bundle = tree build | **B (live)** | DONE |
 | **R18a** | Every guard: proves / does not / blind spot | §5.1, all 71 | A | DONE |
 | **R18b** | Explain C5 | §5.2 | A | DONE |
 | **R18c** | Add the missing crossing checks | §68–§71 | A | DONE |
