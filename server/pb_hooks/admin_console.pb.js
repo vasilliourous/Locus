@@ -558,6 +558,14 @@ routerAdd("POST", "/api/admin/console", function(e) {
             // Codes with NO expiry never appear in a window, which is correct:
             // a permanent code has nothing to renew.
             var windowDays = Number(body.expiring_within_days);
+            // 0/absent = no window. A NEGATIVE value was documented here as
+            // "refused" since the filter was written, but the code treated it as
+            // absent and listed everything -- a comment asserting behaviour the
+            // code did not have (same class as a lying label). Found live
+            // 2026-11-29. The refusal the comment promised is now real.
+            if (isFinite(windowDays) && windowDays < 0) {
+                return bad(400, "expiring_within_days must not be negative (0 or absent = no window)");
+            }
             var useWindow = isFinite(windowDays) && windowDays > 0;
             if (useWindow && windowDays > 3650) {
                 return bad(400, "expiring_within_days must be 3650 (10 years) or less");
@@ -1002,7 +1010,15 @@ routerAdd("POST", "/api/admin/console", function(e) {
         // codes.generate
         // ─────────────────────────────────────────────────────────────
         if (action === "codes.generate") {
-            var count = parseInt(body.count || "1", 10);
+            // `body.count || "1"` treated a request for ZERO codes as "absent" and
+            // minted one instead: `0 || "1"` is "1" in JS, so the `count < 1` guard
+            // below never saw the 0. Found live 2026-11-29 -- asking for 0 codes
+            // produced an unlabelled, sellable code. Distinguish absent from 0
+            // explicitly, which is the same falsy-zero trap as
+            // `!rec.get("first_seen_at")` in activation.pb.js.
+            var countRaw = (body.count === undefined || body.count === null || body.count === "")
+                ? "1" : body.count;
+            var count = parseInt(countRaw, 10);
             if (isNaN(count) || count < 1 || count > 500) return bad(400, "count must be between 1 and 500");
             var tier = String(body.tier || "").trim();
             if (!tier) return bad(400, "tier is required");
