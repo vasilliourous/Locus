@@ -135,8 +135,21 @@ class StubRecord {
   set(k, v) {
     this.fields[k] = v
   }
+  // Mirror PocketBase 0.22.21 EXACTLY: the field list is `collection.schema`
+  // with `getFieldByName`, and there is NO `collection.fields` property (that
+  // name arrived in 0.23). This fidelity is the point: the previous stub
+  // answered `fields.getByName`, so `setIfPresent` passed HERE while writing
+  // nothing on the real hub -- `codes.release` recorded its audit row and left
+  // `force_state`/`evict_requested_at` empty, so no device was ever evicted.
+  // Found live 2026-11-29. A stub that does not match the runtime cannot catch a
+  // runtime bug.
   collection() {
-    return { fields: { getByName: () => ({ name: 'stub' }) } }
+    return {
+      name: 'codes',
+      schema: {
+        getFieldByName: (name) => ({ name }),
+      },
+    }
   }
 }
 
