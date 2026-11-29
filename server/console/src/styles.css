@@ -1058,6 +1058,21 @@ table.codes-table .row-verbs { justify-content: flex-end; flex-wrap: nowrap; }
 }
 .bulkbar .spacer { flex: 1; }
 
+/* A bulk edit field: label, input and its action on one line, small enough that
+   two of them plus Delete fit beside the selection count at 1440px. */
+.bulkbar .bulk-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.bulkbar .bulk-field input {
+  width: 92px;
+  font-size: 12.5px;
+  padding: 2px 6px;
+}
+
 /* A quick, low-risk confirmation rendered inline instead of window.confirm —
    the browser dialog cannot show a code, a before/after, or a reason field, and
    it blocks the whole page. */

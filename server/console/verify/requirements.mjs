@@ -323,6 +323,52 @@ async function open(code) {
     /last seen/i.test((await (await open('RQ-ABCD-EFGH-JKMN-T')).innerText()).replace(/\s+/g, ' ')))
 }
 
+// ── Q2: bulk term/expiry changes REAL state (I5), on two codes at once ──────
+{
+  await page.goto(`${BASE}/codes`, { waitUntil: 'networkidle' })
+  await page.waitForTimeout(400)
+  // Capture the codes BEFORE acting: the selection is cleared once the action
+  // lands, so asking afterwards which rows were ticked returns nothing.
+  const picked = await page.evaluate(() => {
+    const codes = []
+    const trs = document.querySelectorAll('table.codes-table tbody tr')
+    for (let i = 0; i < 2 && i < trs.length; i++) {
+      trs[i].querySelector('input[type="checkbox"]').click()
+      const m = (trs[i].textContent || '').match(/RQ-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]/)
+      if (m) codes.push(m[0])
+    }
+    return codes
+  })
+  await page.waitForTimeout(250)
+  const setTerm = page.getByRole('button', { name: /^Set term on 2$/ })
+  check('Q2: the bulk bar offers term for exactly the two ticked rows', (await setTerm.count()) === 1, JSON.stringify(picked))
+  await page.locator('.bulkbar input[aria-label="Bulk term in days (0 = never expires)"]').fill('99')
+  sentActions.length = 0
+  await setTerm.click()
+  await page.waitForTimeout(1200)
+  const termCalls = sentActions.filter((a) => a.action === 'codes.set-term')
+  check('Q2: bulk term sends ONE set-term per selected code', termCalls.length === 2, `${termCalls.length} calls`)
+  check('Q2: every call carries the typed value', termCalls.every((a) => a.term_days === 99), JSON.stringify(termCalls.map((a) => a.term_days)))
+
+  if (picked.length) {
+    const ins = await open(picked[0])
+    const t = (await ins.innerText()).replace(/\s+/g, ' ')
+    check('Q2: the row really moved — inspector Term tile reads 99d', /TERM 99d/.test(t), (t.match(/TERM [^ ]+/) || [''])[0])
+  }
+
+  // Bulk EXPIRY, including the clear path (blank = never expires).
+  await page.goto(`${BASE}/codes`, { waitUntil: 'networkidle' })
+  await page.waitForTimeout(400)
+  await page.locator('table.codes-table tbody tr input[type="checkbox"]').nth(0).check()
+  await page.waitForTimeout(250)
+  sentActions.length = 0
+  await page.locator('.bulkbar input[aria-label="Bulk expiry date (blank = never expires)"]').fill('')
+  await page.getByRole('button', { name: 'Clear expiry' }).click()
+  await page.waitForTimeout(1000)
+  const expCalls = sentActions.filter((a) => a.action === 'codes.expire')
+  check('Q2: bulk "clear expiry" sends expires_at:"" (never expires)', expCalls.length === 1 && expCalls[0].expires_at === '', JSON.stringify(expCalls))
+}
+
 check('R2/R3: no application errors were logged', consoleErrors.length === 0, consoleErrors.join(' | '))
 
 await browser.close()

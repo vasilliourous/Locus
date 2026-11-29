@@ -204,11 +204,40 @@ const badgeOf = async (ins) => (await ins.locator('.badge').first().innerText())
   const releasedRow = page.locator('table.codes-table tbody tr', { hasText: 'RQ-ABCD-EFGH-JKMN-T' }).first()
   const rowText = (await releasedRow.innerText()).replace(/\s+/g, ' ')
   const boxDisabled = await releasedRow.locator('input[type="checkbox"]').isDisabled()
+  // Q2 (2026-11-29) changed the fact this asserted. The bulk tick used to mean
+  // "delete", so a row the batch would refuse had to be untickable — a control
+  // that cannot work. The tick now also means "set term/expiry", which applies to
+  // ANY code, so refusing it would disable a control that CAN work. What I5 still
+  // requires is that every action carries its own eligibility, so that is what is
+  // checked: the row is selectable, and Delete stays disabled for it.
   check(
-    'I5: a released row is badged "released" and its bulk checkbox is refused',
-    /released/i.test(rowText) && boxDisabled,
+    'I5: a released row is selectable for bulk term/expiry',
+    /released/i.test(rowText) && !boxDisabled,
     `${rowText.slice(0, 60)} disabled=${boxDisabled}`,
   )
+  // Tick it, because the bulk bar only exists while something is selected.
+  await releasedRow.locator('input[type="checkbox"]').check()
+  await page.waitForTimeout(200)
+  const delBtn = page.getByRole('button', { name: /^Delete \d+$/ })
+  check(
+    'I5: ...but bulk Delete stays disabled when nothing selected is deletable',
+    (await delBtn.count()) > 0 && (await delBtn.isDisabled()),
+    `delete present=${await delBtn.count()} disabled=${(await delBtn.count()) ? await delBtn.isDisabled() : 'n/a'}`,
+  )
+  // The button appears disabled until a value is typed — a control with nothing to
+  // apply must not look armed. So: present, disabled while empty, enabled with a value.
+  const termBtn = page.getByRole('button', { name: /^Set term on \d+$/ })
+  const emptyDisabled = await termBtn.isDisabled()
+  const termInput = page.locator('.bulkbar input[aria-label="Bulk term in days (0 = never expires)"]')
+  await termInput.fill('90')
+  await page.waitForTimeout(150)
+  const armedEnabled = !(await termBtn.isDisabled())
+  check(
+    'Q2: bulk term is offered, disabled while empty and armed with a value',
+    (await termBtn.count()) > 0 && emptyDisabled && armedEnabled,
+    `present=${await termBtn.count()} emptyDisabled=${emptyDisabled} armedEnabled=${armedEnabled}`,
+  )
+  await termInput.fill('')
 }
 
 // ── I3: the labels that were fixed say what they do ───────────────────────

@@ -32,6 +32,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { navigate, patchQuery, route } from '../router'
 import { call } from '../api'
+import { toast } from '../toast'
 import StateBlock from '../components/StateBlock.vue'
 import ConfirmSheet from '../components/ConfirmSheet.vue'
 import { useCodes, act } from './codes/data'
@@ -308,10 +309,16 @@ function step(delta: number) {
 onMounted(() => document.addEventListener('keydown', onKey))
 onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 
-// ── Selection for bulk delete ──
+// ── Selection for bulk actions ──
 // Separate from the inspector selection ON PURPOSE: inspecting a row is a read,
-// ticking a box is an intent to destroy. Conflating them is how a click meant to
-// look at a row would arm a delete.
+// ticking a box is an intent to CHANGE something in bulk.
+//
+// Since Q2 (2026-11-29) the tick means two things, and it is the row, not the
+// tick, that decides which apply: any code can have its TERM or EXPIRY set (both
+// are reversible — set them back), while DELETE stays limited to codes that have
+// never been issued. So the box is not disabled, and each action carries its own
+// eligibility. Bulk STATE change was declined by the owner and is not here: it
+// evicts every affected device and is not reversible at scale.
 const checked = ref<Set<string>>(new Set())
 const checkedRows = computed(() => rows.value.filter((r) => checked.value.has(r.code)))
 // The hub refuses to delete a code that has EVER been issued, not merely one
@@ -327,16 +334,97 @@ function toggleCheck(code: string) {
   checked.value = next
 }
 function toggleAll() {
-  const deletable = shown.value.filter((r) => !r.redeemed && !r.first_seen_at)
-  if (deletable.every((r) => checked.value.has(r.code))) checked.value = new Set()
-  else checked.value = new Set(deletable.map((r) => r.code))
+  if (allChecked.value) checked.value = new Set()
+  else checked.value = new Set(shown.value.map((r) => r.code))
 }
-const allChecked = computed(() => {
-  const deletable = shown.value.filter((r) => !r.redeemed && !r.first_seen_at)
-  return deletable.length > 0 && deletable.every((r) => checked.value.has(r.code))
-})
+const allChecked = computed(
+  () => shown.value.length > 0 && shown.value.every((r) => checked.value.has(r.code)),
+)
 // A stale tick must never delete a row the operator can no longer see.
 watch(query, () => (checked.value = new Set()), { deep: true })
+
+/**
+ * Q2: bulk edit of TERM and EXPIRY only (owner-approved 2026-11-29).
+ *
+ * # Why this is a loop of single-code actions, not a batch endpoint
+ *
+ * Both fields are reversible — set them back — and neither disturbs a connected
+ * client, so they are safe at scale. The batch endpoint trick that delete needs
+ * is not needed here, and adding one would be new hub surface for nothing. Each
+ * iteration goes through `codes.set-term` / `codes.expire`, which already carry
+ * the audit row, the validation and the single-save discipline; a bulk path with
+ * its own write would be a second implementation of the same rules.
+ *
+ * # What is deliberately NOT here
+ *
+ * Bulk STATE change (release/suspend/override). Every affected client is evicted
+ * and must be re-provisioned, so "reversible by overriding back" holds for one
+ * code and not for twenty. The owner declined it; there is no control, and no
+ * stub, for it.
+ *
+ * # Failure reporting
+ *
+ * A partial batch says what failed, by code. Reporting "done" over a silent
+ * 3-of-20 leaves the operator believing a term was extended for everyone.
+ */
+const bulkBusy = ref(false)
+const bulkTerm = ref('')
+const bulkExpiry = ref('')
+
+async function applyBulkTerm() {
+  const days = String(bulkTerm.value).trim()
+  if (!days || !/^\d+$/.test(days) || bulkBusy.value) return
+  const codes = checkedRows.value.map((r) => r.code)
+  bulkBusy.value = true
+  const failed: string[] = []
+  try {
+    for (const code of codes) {
+      const res = await call('codes.set-term', { code, term_days: Number(days) })
+      if (!res.ok) failed.push(code)
+    }
+  } finally {
+    bulkBusy.value = false
+  }
+  if (failed.length) {
+    loaded.value.err = `Term set on ${codes.length - failed.length} of ${codes.length}. Failed: ${failed.join(', ')}`
+  } else {
+    toast.ok(`Term set to ${days}d on ${codes.length} code${codes.length === 1 ? '' : 's'}`)
+  }
+  await refreshAll()
+  bulkTerm.value = ''
+  checked.value = new Set()
+}
+
+async function applyBulkExpiry() {
+  // An EMPTY value is a real instruction here: clear the date, which the console
+  // and the client both read as "never expires". Refusing it (the first version
+  // did) would leave the clear path unreachable and the button a liar.
+  const day = String(bulkExpiry.value || '').trim()
+  if (bulkBusy.value) return
+  if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day)) return
+  const codes = checkedRows.value.map((r) => r.code)
+  bulkBusy.value = true
+  const failed: string[] = []
+  try {
+    for (const code of codes) {
+      const res = await call('codes.expire', {
+        code,
+        expires_at: day ? `${day}T00:00:00.000Z` : '',
+      })
+      if (!res.ok) failed.push(code)
+    }
+  } finally {
+    bulkBusy.value = false
+  }
+  if (failed.length) {
+    loaded.value.err = `Expiry set on ${codes.length - failed.length} of ${codes.length}. Failed: ${failed.join(', ')}`
+  } else {
+    toast.ok(day ? `Expiry set to ${day} on ${codes.length} code${codes.length === 1 ? '' : 's'}` : `Expiry cleared on ${codes.length} code${codes.length === 1 ? '' : 's'}`)
+  }
+  await refreshAll()
+  bulkExpiry.value = ''
+  checked.value = new Set()
+}
 
 async function deleteChecked() {
   const codes = checkedDeletable.value.map((r) => r.code)
@@ -541,8 +629,38 @@ function livenessTitle(row: CodeRow): string {
       <!-- ── Bulk bar ── -->
       <div v-if="checked.size" class="bulkbar">
         <strong>{{ checked.size }} selected</strong>
-        <span class="muted" style="font-size: 12.5px">Only codes that have never been issued are selectable — the batch refuses the rest.</span>
         <div class="spacer" />
+        <!-- Bulk TERM and EXPIRY (Q2). Both reversible, so both are one click with
+             no confirmation: setting a term back, or clearing a date, is the undo.
+             Bulk STATE change is deliberately absent — it evicts every device. -->
+        <label class="bulk-field">
+          <span>Term</span>
+          <input
+            v-model="bulkTerm"
+            type="number"
+            min="0"
+            placeholder="days"
+            :disabled="bulkBusy"
+            aria-label="Bulk term in days (0 = never expires)"
+            @keyup.enter="applyBulkTerm"
+          />
+          <button class="tiny" :disabled="bulkBusy || !bulkTerm" @click="applyBulkTerm">
+            {{ bulkBusy ? 'Applying…' : `Set term on ${checkedRows.length}` }}
+          </button>
+        </label>
+        <label class="bulk-field">
+          <span>Expiry</span>
+          <input
+            v-model="bulkExpiry"
+            type="date"
+            :disabled="bulkBusy"
+            aria-label="Bulk expiry date (blank = never expires)"
+            @keyup.enter="applyBulkExpiry"
+          />
+          <button class="tiny" :disabled="bulkBusy" @click="applyBulkExpiry">
+            {{ bulkBusy ? 'Applying…' : bulkExpiry ? 'Set expiry' : 'Clear expiry' }}
+          </button>
+        </label>
         <button class="tiny" @click="checked = new Set()">Clear</button>
         <button class="tiny danger" :disabled="!checkedDeletable.length" @click="deleteChecked">
           Delete {{ checkedDeletable.length }}
@@ -586,8 +704,7 @@ function livenessTitle(row: CodeRow): string {
                   <input
                     type="checkbox"
                     :checked="allChecked"
-                    :disabled="!shown.filter((r) => !r.redeemed && !r.first_seen_at).length"
-                    aria-label="Select all codes that have never been issued"
+                    aria-label="Select all codes on this page"
                     @change="toggleAll"
                   />
                 </th>
@@ -644,7 +761,6 @@ function livenessTitle(row: CodeRow): string {
                   <input
                     type="checkbox"
                     :checked="checked.has(row.code)"
-                    :disabled="row.redeemed || !!row.first_seen_at"
                     :aria-label="`Select ${row.code}`"
                     @change="toggleCheck(row.code)"
                   />
