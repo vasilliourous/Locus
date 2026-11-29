@@ -1069,6 +1069,118 @@ mod tests {
         }
     }
 
+    /// LE-401 Gap 1: every wire field is asserted by VALUE, not by name.
+    ///
+    /// "The contract lock records names, not shapes" (Gap 1) said a field keeping
+    /// its name while its MEANING changes passes every guard. A name in a lock is
+    /// satisfied by a rename-proof key; only a value assertion can catch
+    /// `server_port` starting to carry something else.
+    ///
+    /// `heartbeat_full.json` is SYNTHETIC, derived from the live capture by adding
+    /// the fields that capture omitted (a paying tier sends no free allowance and
+    /// no update offer at that moment). It is labelled synthetic because it is not
+    /// a transcript; the live 200/403/410 bodies in `heartbeat_ok.json` etc. are.
+    /// The live one also proves the ABSENT fields stay `None`, which is the other
+    /// half of the check: a hub that starts sending `free_allowance_mb` to a
+    /// paying tier would otherwise pass unnoticed.
+    #[test]
+    fn every_heartbeat_wire_field_is_asserted_by_value() {
+        use crate::chrysalis::heartbeat::HeartbeatResponse;
+        let full: HeartbeatResponse =
+            serde_json::from_str(include_str!("../../tests/fixtures/hub/heartbeat_full.json"))
+                .expect("the full-shape fixture must deserialise");
+
+        assert_eq!(full.status, "ok", "status carries the liveness verdict");
+        assert_eq!(full.tier.as_deref(), Some("strike"), "tier decides the tunnel config");
+        assert!(full.udp_relay, "udp_relay decides whether UDP is tunnelled");
+        assert_eq!(
+            full.hub_alias.as_deref(),
+            Some("https://hub2.example.org"),
+            "hub_alias is the rescue host"
+        );
+        assert_eq!(
+            full.free_allowance_mb,
+            Some(1024),
+            "free_allowance_mb is MEBIBYTES, not bytes"
+        );
+        assert_eq!(
+            full.free_throttle_mbps,
+            Some(25),
+            "free_throttle_mbps is megabits per second"
+        );
+        assert_eq!(
+            full.enforcement_version,
+            Some(4),
+            "enforcement_version gates the expiry field"
+        );
+        assert_eq!(
+            full.update_available.as_deref(),
+            Some("3.5.3"),
+            "update_available names the offered build"
+        );
+        assert_eq!(
+            full.update_url.as_deref(),
+            Some("https://hub.example.org/updates/3.5.3/")
+        );
+        for (name, got, want) in [
+            ("update_linux", full.update_linux.as_deref(), "chrysalis-linux-amd64"),
+            (
+                "update_windows",
+                full.update_windows.as_deref(),
+                "installer-Chrysalis_3.5.3_x64-setup.exe",
+            ),
+            (
+                "update_macos_arm",
+                full.update_macos_arm.as_deref(),
+                "chrysalis-darwin-arm64.app.tar.gz",
+            ),
+            (
+                "update_macos_intel",
+                full.update_macos_intel.as_deref(),
+                "chrysalis-darwin-amd64.app.tar.gz",
+            ),
+        ] {
+            assert!(
+                got.is_some_and(|u| u.ends_with(want)),
+                "{name} must end with the frozen artifact name {want}, got {got:?}"
+            );
+        }
+        let cfg = full.server_config.as_ref().expect("server_config must be present");
+        assert_eq!(cfg.server, "hub.example.org", "server is the host the client dials");
+        assert_eq!(cfg.server_port, 8445, "server_port is the TCP port, not the UoT one");
+        assert_eq!(cfg.method, "2022-blake3-aes-256-gcm", "method selects the cipher");
+        assert_eq!(
+            cfg.uot_port, 8446,
+            "uot_port is the UDP-over-TCP endpoint, distinct from server_port"
+        );
+        assert_eq!(
+            cfg.password, "FIXTURE-REDACTED",
+            "password must arrive intact or no tunnel can be built"
+        );
+
+        // The other half: a live paying-tier beat sends NONE of the free/update
+        // fields, and they must deserialise as None rather than as zero.
+        let live: HeartbeatResponse = serde_json::from_str(include_str!("../../tests/fixtures/hub/heartbeat_ok.json"))
+            .expect("the live capture must deserialise");
+        assert_eq!(
+            live.free_allowance_mb, None,
+            "a live paying-tier beat carries no allowance"
+        );
+        assert_eq!(
+            live.free_throttle_mbps, None,
+            "a live paying-tier beat carries no throttle"
+        );
+        assert_eq!(
+            live.update_available, None,
+            "a live beat with no release offered must not invent one"
+        );
+        assert_eq!(live.update_linux, None);
+        assert_eq!(
+            live.hub_alias, None,
+            "hub_alias absent is the normal case and must stay silent"
+        );
+    }
+
     #[test]
     fn the_release_eviction_the_hub_sends_reaches_the_suspension_path() {
         let hook = std::fs::read_to_string(
