@@ -20,7 +20,7 @@ const DAY = 24 * 60 * 60 * 1000
 const now = Date.now()
 const iso = (ms) => new Date(ms).toISOString()
 
-function mkCode({ code, tier, label = '', middleman = '', activated = null, expires = null, term = 70, suspended = false, released = null, lastSeen = null, notes = '', fingerprint = '' }) {
+function mkCode({ code, tier, label = '', middleman = '', activated = null, expires = null, term = 70, suspended = false, released = null, lastSeen = null, notes = '', fingerprint = '', probeSupport = undefined }) {
   const redeemed = !!activated
   const isExp = expires !== null && expires < now
   const status = suspended ? 'suspended' : isExp ? 'expired' : redeemed ? 'redeemed' : 'available'
@@ -35,6 +35,10 @@ function mkCode({ code, tier, label = '', middleman = '', activated = null, expi
     expires_at: expires === null ? '' : iso(expires),
     activated_at: activated === null ? '' : iso(activated),
     last_seen_at: lastSeen === null ? '' : iso(lastSeen),
+    // S1: "" for a build that predates the flag, 'yes'/'no' otherwise. The
+    // fixture deliberately carries BOTH so the console's three-state rendering
+    // is exercised rather than assumed.
+    probe_support: probeSupport === undefined ? '' : probeSupport,
     middleman,
     label,
     notes,
@@ -50,12 +54,12 @@ function mkCode({ code, tier, label = '', middleman = '', activated = null, expi
 }
 
 const codes = [
-  mkCode({ code: 'RQ-ABCD-EFGH-JKMN-T', tier: 'strike', label: 'Macleans Y13 — Tom R', middleman: 'Sarah', activated: now - 40 * DAY, expires: now + 30 * DAY, lastSeen: now - 2 * 60 * 1000, fingerprint: 'a1b2c3d4e5f6a7b8' }),
-  mkCode({ code: 'RQ-BCDE-FGHJ-KMNP-2', tier: 'strike', label: 'Macleans Y13 — Priya S', middleman: 'Sarah', activated: now - 60 * DAY, expires: now + 3 * DAY, lastSeen: now - 6 * 60 * 1000, fingerprint: 'b2c3d4e5f6a7b8c9' }),
+  mkCode({ code: 'RQ-ABCD-EFGH-JKMN-T', probeSupport: 'yes', tier: 'strike', label: 'Macleans Y13 — Tom R', middleman: 'Sarah', activated: now - 40 * DAY, expires: now + 30 * DAY, lastSeen: now - 2 * 60 * 1000, fingerprint: 'a1b2c3d4e5f6a7b8' }),
+  mkCode({ code: 'RQ-BCDE-FGHJ-KMNP-2', probeSupport: 'no', tier: 'strike', label: 'Macleans Y13 — Priya S', middleman: 'Sarah', activated: now - 60 * DAY, expires: now + 3 * DAY, lastSeen: now - 6 * 60 * 1000, fingerprint: 'b2c3d4e5f6a7b8c9' }),
   mkCode({ code: 'RQ-CDEF-GHJK-MNPQ-3', tier: 'budget', label: 'Auckland Grammar — Wiremu K', middleman: 'Dave', activated: now - 68 * DAY, expires: now + 2 * DAY, lastSeen: now - 3 * 60 * 60 * 1000 }),
   mkCode({ code: 'RQ-DEFG-HJKM-NPQR-4', tier: 'strike', label: 'Westlake Girls — Ana M', middleman: 'Sarah', activated: now - 100 * DAY, expires: now - 3 * DAY, lastSeen: now - 5 * DAY }),
   mkCode({ code: 'RQ-EFGH-JKMN-PQRS-5', tier: 'free', label: '', middleman: '', activated: null, expires: null, term: 0 }),
-  mkCode({ code: 'RQ-FGHJ-KMNP-QRST-6', tier: 'strike', label: 'Rangitoto — Chris L', middleman: 'Dave', activated: now - 20 * DAY, expires: now + 50 * DAY, lastSeen: now - 9 * DAY, released: now - 4 * DAY }),
+  mkCode({ code: 'RQ-FGHJ-KMNP-QRST-6', tier: 'strike', label: 'Rangitoto — Chris L', middleman: 'Dave', activated: now - 20 * DAY, expires: now + 50 * DAY, lastSeen: now - 9 * DAY, released: now - 4 * DAY, fingerprint: 'c3d4e5f6a7b8c9d0' }),
   mkCode({ code: 'RQ-GHJK-MNPQ-RSTV-7', tier: 'strike', label: 'St Kentigern — Sam T', middleman: 'Sarah', activated: now - 10 * DAY, expires: now + 60 * DAY, suspended: true, lastSeen: now - 30 * 60 * 1000 }),
   mkCode({ code: 'RQ-HJKM-NPQR-STVW-8', tier: 'free', label: 'Kings College — Jess W', middleman: '', activated: now - 15 * DAY, expires: null, term: 0, lastSeen: now - 20 * 60 * 1000 }),
   mkCode({ code: 'RQ-JKMN-PQRS-TVWX-9', tier: 'budget', label: 'Macleans Y12 — Liam O', middleman: 'Dave', activated: now - 55 * DAY, expires: now + 15 * DAY, lastSeen: now - 4 * 60 * 1000 }),

@@ -307,6 +307,18 @@ collections = [
         # Additive: no backfill, no migration of existing rows. A row that has
         # not beaten yet simply shows unknown until it does.
         {"name":"last_seen_at","type":"date"},
+        # ── S1: can this build run the session probe? ──
+        #
+        # THREE STATES IN ONE COLUMN, and it is TEXT rather than bool for a
+        # specific reason: PocketBase's bool field returns `false` for a NULL
+        # column, so a nullable bool holds only TWO states and "never reported"
+        # would be indistinguishable from "reported false". That would mark every
+        # client already in the field as unsupported.
+        #
+        #   ""      never reported (a build that predates S1)  -> console: unknown
+        #   "yes"   the build can probe                        -> supported
+        #   "no"    the build says it cannot                   -> unsupported
+        {"name":"probe_support","type":"text"},
         # ── When this code was FIRST redeemed, and which machine did it ──
         #
         # `activated_at` is not enough to answer "is this code already in
@@ -543,18 +555,41 @@ uc_body = {
     "rollout_percent": 0,
     "active": True,
 }
-if len(uc_items) > 1:
-    uc_items.sort(key=lambda r: r.get("created", ""))
-    for dup in uc_items[:-1]:
-        api("DELETE", f"/api/collections/update_config/records/{dup['id']}")
-        log(f"  update_config: removed duplicate {dup['id'][:12]}")
-if uc_items:
-    uc_id = uc_items[-1]["id"]
-    resp = api("PATCH", f"/api/collections/update_config/records/{uc_id}", uc_body)
-    log(f"  update_config: {'updated ' + uc_id[:12] if resp.get('id') else 'UPDATE FAILED: ' + str(resp.get('message', resp))}")
+
+# ── DO NOT TOUCH update_config UNLESS ASKED ──
+#
+# Observed on the live hub 2026-11-29: adding a column to `codes` meant re-running
+# this script, and Step 3 then did two destructive things neither of which was
+# wanted:
+#
+#   * on an EMPTY table it created `version 1.0.0, active: true` — a release no
+#     artifact exists for, offered to every client on its next check;
+#   * on a POPULATED table it PATCHed it back to the same 1.0.0, i.e. it would
+#     silently WITHDRAW a real published release.
+#
+# The operator had deliberately emptied this table (CLAIMS A27) so `/api/update`
+# answers 204 until a release is published. Seeding is now opt-in: the release
+# pipeline writes this row (`releases.set`, the fetch service), and a schema run
+# must never be able to re-arm or overwrite a rollout as a side effect.
+if os.environ.get("SEED_UPDATE_CONFIG") != "1":
+    log(
+        "  update_config: LEFT ALONE (set SEED_UPDATE_CONFIG=1 to seed a fresh box). "
+        "A schema run must not create or overwrite a release."
+    )
 else:
-    resp = api("POST", "/api/collections/update_config/records", uc_body)
-    log(f"  update_config: {'seeded' if resp.get('id') else 'CREATE FAILED: ' + str(resp.get('message', resp))}")
+    # Only with an explicit opt-in does this touch the release row at all.
+    if len(uc_items) > 1:
+        uc_items.sort(key=lambda r: r.get("created", ""))
+        for dup in uc_items[:-1]:
+            api("DELETE", f"/api/collections/update_config/records/{dup['id']}")
+            log(f"  update_config: removed duplicate {dup['id'][:12]}")
+    if uc_items:
+        uc_id = uc_items[-1]["id"]
+        resp = api("PATCH", f"/api/collections/update_config/records/{uc_id}", uc_body)
+        log(f"  update_config: {'updated ' + uc_id[:12] if resp.get('id') else 'UPDATE FAILED: ' + str(resp.get('message', resp))}")
+    else:
+        resp = api("POST", "/api/collections/update_config/records", uc_body)
+        log(f"  update_config: {'seeded' if resp.get('id') else 'CREATE FAILED: ' + str(resp.get('message', resp))}")
 
     # ── Step 4: Seed tier configs ──
     # udp_relay + uot_port advertise the sing-box UoT endpoint to clients.

@@ -299,7 +299,34 @@ else bad('the hook no longer maps a NULL last_seen_at to "unknown"')
 const beatHook = read(path.join(REPO, 'server/pb_hooks/heartbeat.pb.js'))
 if (/record\.set\(\s*"last_seen_at"/.test(beatHook)) ok('the heartbeat writes last_seen_at')
 else bad('the heartbeat no longer writes last_seen_at — liveness would be permanently unknown and the desync unfixable')
-if (/try\s*\{[\s\S]{0,200}saveRecord\(record\)[\s\S]{0,200}\}\s*catch/.test(beatHook)) {
+// STRUCTURAL, not a byte window. The original matched `try { … saveRecord …
+// } catch` within 200 characters, which broke the moment the guarded block grew
+// legitimately (S1 added a capability write beside the timestamp). A window is
+// the wrong tool: what matters is that THIS save sits inside a try that has a
+// catch, at any distance. Widening the number would have been a weakening; this
+// asks the structural question instead, so the guard cannot be evaded by
+// lengthening the block and cannot fire on a correct one.
+function saveIsGuarded(src) {
+  const saveAt = src.indexOf('saveRecord(record)')
+  if (saveAt < 0) return false
+  const before = src.lastIndexOf('try', saveAt)
+  if (before < 0) return false
+  const catchAfter = src.indexOf('catch', saveAt)
+  if (catchAfter < 0) return false
+  // No other `}` closing the block between the try and the save that would mean
+  // the save escaped it: count braces from the try's opening brace to the save.
+  const open = src.indexOf('{', before)
+  let depth = 0
+  for (let i = open; i < saveAt; i++) {
+    if (src[i] === '{') depth++
+    else if (src[i] === '}') {
+      depth--
+      if (depth === 0) return false // the try closed before the save
+    }
+  }
+  return true
+}
+if (saveIsGuarded(beatHook)) {
   ok('the last_seen_at write is guarded so telemetry cannot refuse a beat')
 } else {
   bad('the last_seen_at write is unguarded — a missing column would turn every beat into a 500')

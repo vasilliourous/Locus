@@ -191,6 +191,10 @@
       "fingerprint": {
         "wire_name": "fingerprint"
       },
+      "probe_capable": {
+        "default": true,
+        "wire_name": "probe_capable"
+      },
       "token": {
         "wire_name": "token"
       }

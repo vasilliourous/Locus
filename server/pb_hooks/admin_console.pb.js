@@ -786,6 +786,14 @@ routerAdd("POST", "/api/admin/console", function(e) {
                     // value into a definite state is the exact defect this whole
                     // change removes; it must not be reintroduced here.
                     last_seen_at: rec.getString("last_seen_at") || "",
+                    // ── S1: probe capability, three states, passed through raw ──
+                    //
+                    // "" is the ordinary case for every build that predates S1
+                    // and must render as UNKNOWN, never as unsupported. The
+                    // string is passed through unjudged so the console owns the
+                    // mapping in ONE place (`model.ts: probeSupportOf`), the same
+                    // rule the liveness axis follows.
+                    probe_support: rec.getString("probe_support") || "",
                     // ── The OVERRIDE, which is not a second status ──
                     //
                     // Passed through RAW and unjudged, like `last_seen_at`: the

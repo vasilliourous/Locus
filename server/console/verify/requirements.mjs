@@ -237,24 +237,25 @@ async function open(code) {
   check('R3: the list (the hub view) agrees — the code now reads in term', /in term/i.test(rowText), rowText.replace(/\n/g, ' ').slice(0, 90))
 }
 
-// ── R3/I7: probe capability honesty — unknown, never "unsupported" ────────
+// ── R3/I7: probe capability honesty, AFTER S1 ────────────────────────────
 //
-// The client's build is nowhere in the system: `heartbeat.rs` sends code,
-// fingerprint and an empty token, and no hook stores a version. So the panel
-// must SAY that, and a probe run must show that the client's own half was not
-// received. "Unknown" and "unsupported" are different answers and only one of
-// them is true here.
+// Before S1 the panel could make no capability claim at all, because nothing in
+// the system recorded one; the old assertions here said so. S1 (2026-11-29) put a
+// capability flag on the heartbeat, so the panel now reports what the client
+// said — and the property worth keeping is the narrower one: a client that
+// reports NOTHING must never be rendered as either supported or unsupported.
+// This block therefore runs against a silent code, not a reporting one.
 {
-  const ins = await open('RQ-ABCD-EFGH-JKMN-T')
+  const ins = await open('RQ-FGHJ-KMNP-QRST-6') // no capability in the fixture
   const text = (await ins.innerText()).replace(/\s+/g, ' ')
-  check('R3: the panel states the client build is unknown', /Client build: unknown\./.test(text))
+  check('R3: the panel still says no build number is recorded', /No build number is recorded\./.test(text))
   check(
-    'R3: unknown is explained, not left bare',
-    /Nothing records the version of the app on the student's machine/.test(text),
-    (text.match(/Client build: unknown\.[^.]*\./) || [''])[0].slice(0, 120),
+    'R3: that sentence explains what the flag does and does not claim',
+    /does not name a version/.test(text),
+    (text.match(/No build number is recorded\.[^.]*\./) || [''])[0].slice(0, 120),
   )
-  check('R3: the panel never calls the client "unsupported"', !/unsupported/i.test(text))
-  check('R3: the panel never claims the client is supported', !/\bsupported\b/i.test(text))
+  check('R3: a silent client is never called "unsupported"', !/unsupported/i.test(text))
+  check('R3: a silent client is never claimed as supported', !/\bsupported\b/i.test(text))
 
   await ins.getByRole('button', { name: 'Run session probe' }).click()
   await page.waitForTimeout(500)
@@ -290,6 +291,36 @@ async function open(code) {
   await page.waitForTimeout(1000)
   const after = (await ins.locator('.badge').first().innerText()).trim()
   check('R11: a stopped code is reactivated on the same screen, no dead end', after !== 'stopped', `${stopped} → ${after}`)
+}
+
+// ── S1: probe capability is three states, and two clients are distinguishable ──
+//
+// R3's acceptance test, on the harness: one client reports support, one reports
+// it cannot, and a third (every build already in the field) reports nothing and
+// must read `unknown` — never `unsupported`.
+{
+  const tileOf = async (code) => {
+    const ins = await open(code)
+    const tiles = ins.locator('.ins-fact')
+    const n = await tiles.count()
+    for (let i = 0; i < n; i++) {
+      const t = await tiles.nth(i).innerText()
+      if (/PROBE SUPPORT/i.test(t)) return t.replace(/\n/g, ' ')
+    }
+    return '(no probe-support tile)'
+  }
+  const supported = await tileOf('RQ-ABCD-EFGH-JKMN-T')
+  const unsupported = await tileOf('RQ-BCDE-FGHJ-KMNP-2')
+  const unknown = await tileOf('RQ-FGHJ-KMNP-QRST-6') // no capability in the fixture
+
+  check('S1: a supporting client reads "supported"', /supported/i.test(supported) && !/not supported/i.test(supported), supported)
+  check('S1: a non-supporting client reads "not supported"', /not supported/i.test(unsupported), unsupported)
+  check('S1: a client that reports nothing reads "unknown", NOT "unsupported"',
+    /unknown/i.test(unknown) && !/not supported/i.test(unknown), unknown)
+  check('S1: unknown explains itself (predates the flag)', /predates the flag/i.test(unknown), unknown)
+  check('S1: two clients are DISTINGUISHABLE', supported !== unsupported && supported !== unknown, `${supported} | ${unsupported}`)
+  check('S1: the tile sits beside "Last seen" (a client property, not a probe run)',
+    /last seen/i.test((await (await open('RQ-ABCD-EFGH-JKMN-T')).innerText()).replace(/\s+/g, ' ')))
 }
 
 check('R2/R3: no application errors were logged', consoleErrors.length === 0, consoleErrors.join(' | '))

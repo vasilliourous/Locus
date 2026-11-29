@@ -490,6 +490,10 @@ pub async fn beat(credential: &Credential, fingerprint: &str) -> BeatOutcome {
         code: credential.as_str(),
         fingerprint,
         token: "",
+        // S1: this build runs the session probe, so it says so. A build that
+        // predates the field sends nothing and the hub records nothing, which the
+        // console renders as `unknown` — never `unsupported`.
+        probe_capable: true,
     };
 
     // The hub base URL is resolved, not read from the constant: a device on a
