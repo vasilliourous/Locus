@@ -507,9 +507,13 @@ async function runProbe() {
 const confirmDelete = ref(false)
 const deleting = ref(false)
 
+// Deletion is offered for ANY row, including a redeemed one: the admin decides,
+// and the hub records what was deleted in `code_events`. It used to be gated on
+// `!r.redeemed`, which left live-test residue (redeemed by a sign-in) with no
+// delete control at all. The in-panel confirmation is the decision point.
 async function del() {
   const r = row.value
-  if (!r || deleting.value || r.redeemed) return
+  if (!r || deleting.value) return
   deleting.value = true
   try {
     const ok = await act('codes.delete', { code: r.code }, 'Deleted')
@@ -824,18 +828,13 @@ const planOptions = computed(() => {
             <div class="ins-row">
               <span class="ins-row-label">
                 Delete permanently
-                <small>Prefer stopping or releasing. An audit entry is kept but the code is gone — for typos, duplicate batches and test rows that were never issued.</small>
+                <small>An audit entry is kept but the code is gone. Available for any code — a test row, a typo, a duplicate, or a sold code you have decided to destroy.</small>
               </span>
-              <!-- The hub refuses a code that has EVER been issued, so the control
-                   is disabled on the same predicate. It used to check only the live
-                   claim, which left an enabled button that could never work on a
-                   released code (I5). -->
-              <button
-                class="tiny"
-                :disabled="row.redeemed || !!row.first_seen_at"
-                :title="row.redeemed ? 'Release it first' : row.first_seen_at ? 'This code has been issued, so its record cannot be deleted' : ''"
-                @click="confirmDelete = true"
-              >
+              <!-- Always enabled: the operator decides. The hub used to refuse a
+                   code that had EVER been issued, which made live-test residue
+                   (issued by a test client's sign-in) undeletable. The confirm
+                   step below is the decision point; the audit row is the trace. -->
+              <button class="tiny" title="Delete this code permanently" @click="confirmDelete = true">
                 Delete…
               </button>
             </div>

@@ -35,7 +35,7 @@ import { call } from '../api'
 import { toast } from '../toast'
 import StateBlock from '../components/StateBlock.vue'
 import ConfirmSheet from '../components/ConfirmSheet.vue'
-import { useCodes, act } from './codes/data'
+import { useCodes, act, liveRefresh } from './codes/data'
 import { meta } from './codes/meta'
 import type { CodeRow, ProbeSummary } from './codes/model'
 import {
@@ -116,13 +116,22 @@ async function reload() {
 
 watch(query, () => void reload(), { deep: true })
 
+// Live refresh: keep the current view current without a manual action. Paused
+// while the tab is hidden and while a request is already in flight (`loading`),
+// and a poll response can never overwrite a newer manual load (`seq` in
+// useCodes). Stopped on unmount below.
+let stopLive: (() => void) | undefined
+
 onMounted(async () => {
   // The tier/middleman pickers need names to offer. Fetch once per session; the
   // inspector's save path refreshes them only because a save can introduce a new
   // middleman name.
   void meta.ensure()
   await reload()
+  stopLive = liveRefresh(() => load(query.value), { intervalMs: 10_000, busy: () => loading.value })
 })
+
+onBeforeUnmount(() => stopLive?.())
 
 // ── Sorting ──
 // Server order is meaningful (most-recent activity, or most-urgent when a window
@@ -321,11 +330,14 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 // evicts every affected device and is not reversible at scale.
 const checked = ref<Set<string>>(new Set())
 const checkedRows = computed(() => rows.value.filter((r) => checked.value.has(r.code)))
-// The hub refuses to delete a code that has EVER been issued, not merely one
-// that is in use now (`admin_console.pb.js`, `codes.delete`). A checkbox that
-// selects a released code is therefore a control that cannot work, so the
-// predicate is the hub's: no live claim AND no first-issue record.
-const checkedDeletable = computed(() => checkedRows.value.filter((r) => !r.redeemed && !r.first_seen_at))
+// Deletion is the admin's decision, not a hub heuristic (`admin_console.pb.js`,
+// `codes.delete`). The hub no longer refuses a touched code, so the selection
+// is not pre-filtered down to "safe" rows — that filter was what made live-test
+// residue (which has `first_seen_at` because a test client signed in) silently
+// unselectable. The ONLY row the bulk path still leaves alone is one a student
+// holds right now, and the hub enforces exactly that on its side, so the two
+// cannot disagree about what the batch will do.
+const checkedDeletable = computed(() => checkedRows.value)
 
 function toggleCheck(code: string) {
   const next = new Set(checked.value)

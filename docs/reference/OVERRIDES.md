@@ -146,13 +146,29 @@ sentence. The sentences are not retyped in the test, so a hub-side reword fails 
 rather than silently sending every deployed client down the credential-deleting
 branch. It was observed failing by rewording both sentences to drop "suspended".
 
-## A released code stays protected from deletion
+## Deletion is the operator's decision, and the audit row is what protects the record
 
-`codes.delete` used to refuse only while `activated_at` was set, and its message
-said "Release it first". After a release that column is null, so the guard
-stopped protecting the row — and the message guided the operator toward releasing
-a sold code in order to delete it, destroying `first_seen_at` and the audit trail.
-It now refuses on "was ever issued" and no longer suggests releasing.
+`codes.delete` refused on "was ever issued" (`first_seen_at`, `activated_at` or
+`unbound_at` set), and that heuristic was wrong in the common case: a test client
+that merely signed in stamps `first_seen_at`, so live-test residue became
+indistinguishable from paid inventory and could not be removed through the console
+at all. The UI compounded it — per-code delete was disabled on `redeemed`, and the
+bulk selection pre-filtered `first_seen_at` rows out — so the backend's
+`force_delete_bound` escape hatch was wired to nothing.
+
+It now **deletes on request and records what it destroyed**: `logEvent` writes the
+`deleted` row (tier, middleman, `was-issued`, `was-redeemed`, and the note) to
+`code_events` *before* the code row is removed, and `code_events` outlives the
+code. The safety net is the trail plus the confirmation in front of the call, not
+a date heuristic. `force_delete_bound` is still accepted for wire compatibility
+and is now a no-op.
+
+**The bulk path keeps one rule, and it is "is it held right now".** `codes.deleteBatch`
+skips a code only when `activated_at > released_at` — a live claim. Presence alone
+is not enough: a code released yesterday and re-activated today still carries
+yesterday's `released_at`, and a presence test called it free to delete while the
+student's device was heartbeating (found on `RQ-S6ZC-…`, 2026-11-30). Comparing
+the two timestamps is the only version that answers "is it held now".
 
 ## Desync: how a change reaches every reader
 

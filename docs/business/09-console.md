@@ -125,8 +125,12 @@ The tick used to mean *delete*, so a row the batch would refuse had to be
 untickable; now it also means *set term/expiry*, which applies to any code, and
 disabling it would disable a control that works. Eligibility therefore travels
 with each **action**: the bulk bar's term and expiry buttons are disabled until a
-value is typed, and **Delete** stays disabled when nothing selected is
-deletable. (I5: no control that cannot do anything looks armed.)
+value is typed, and **Delete** is armed whenever anything is ticked. The hub no
+longer refuses a touched code, so the selection is not pre-filtered to "safe"
+rows; the one code the batch still leaves alone is one a student holds right now
+(`activated_at > released_at`), and the hub enforces exactly that, so the console
+and the hub cannot disagree about what a batch will do. (I5: no control that
+cannot do anything looks armed.)
 
 ## 9.2 `codes.generate` — the business's minting press
 

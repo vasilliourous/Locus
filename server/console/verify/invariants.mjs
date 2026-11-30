@@ -180,14 +180,17 @@ const badgeOf = async (ins) => (await ins.locator('.badge').first().innerText())
 
 // ── I5: no inert controls ─────────────────────────────────────────────────
 {
-  // Delete is disabled on EITHER a live claim or a first-issue record, because
-  // the hub refuses both. The old control checked only the claim, so it was
-  // enabled and could never work on a released code.
+  // 2026-11-30: `codes.delete` stopped refusing a merely-issued code. A test
+  // client's sign-in stamps `first_seen_at`, so "issued" was not "sold" and
+  // live-test residue became undeletable. Deletion is the operator's decision
+  // now, recorded in `code_events`, so Delete is ENABLED on an issued code. I5
+  // still holds: the control does something (it deletes), which is exactly the
+  // property I5 asserts.
   const issued = await openInspector('RQ-DEFG-HJKM-NPQR-4') // lapsed, issued
   const issuedDelete = issued.getByRole('button', { name: 'Delete…' })
   check(
-    'I5: Delete is disabled for a code that has been issued (the hub would refuse it)',
-    (await issuedDelete.count()) === 1 && (await issuedDelete.isDisabled()),
+    'I5: Delete is enabled for an issued code (deletion is the operator decision)',
+    (await issuedDelete.count()) === 1 && !(await issuedDelete.isDisabled()),
   )
 
   const fresh = await openInspector('RQ-EFGH-JKMN-PQRS-5') // never issued
@@ -219,9 +222,14 @@ const badgeOf = async (ins) => (await ins.locator('.badge').first().innerText())
   await releasedRow.locator('input[type="checkbox"]').check()
   await page.waitForTimeout(200)
   const delBtn = page.getByRole('button', { name: /^Delete \d+$/ })
+  // 2026-11-30: the bulk selection is no longer pre-filtered down to
+  // never-issued rows (that filter was what made residue unselectable). A
+  // released row IS deletable now, so bulk Delete is ARMED. The one row the
+  // hub still skips is one a student holds right now, which a released row is
+  // not — so the console and the hub agree that this batch would delete it.
   check(
-    'I5: ...but bulk Delete stays disabled when nothing selected is deletable',
-    (await delBtn.count()) > 0 && (await delBtn.isDisabled()),
+    'I5: ...and bulk Delete is armed for a released row (the hub deletes it)',
+    (await delBtn.count()) > 0 && !(await delBtn.isDisabled()),
     `delete present=${await delBtn.count()} disabled=${(await delBtn.count()) ? await delBtn.isDisabled() : 'n/a'}`,
   )
   // The button appears disabled until a value is typed — a control with nothing to

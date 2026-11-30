@@ -149,9 +149,9 @@ Effect = what observable state it changes. Evidence = the check that exercised i
 | 6 | list: Columns menu | shows/hides columns | `drive.mjs` |
 | 7 | list: row click | selects, paints the rail | `responsiveness.mjs` (90 ms) |
 | 8 | list: Renew (row) | opens RenewDrawer | `workflows.mjs` 16/16 |
-| 9 | list: bulk checkbox | selects (disabled for released/issued) | `invariants.mjs` I5 |
+| 9 | list: bulk checkbox | selects any row; term/expiry/Delete carry their own eligibility | `invariants.mjs` I5 |
 | 10 | list: bulk Clear | clears selection | `drive.mjs` |
-| 11 | list: bulk Delete… | deletes never-issued codes | `workflows.mjs` |
+| 11 | list: bulk Delete… | deletes any selected row except one held now | `workflows.mjs` |
 | 12 | list: empty-state buttons | clear filters / create | `drive.mjs` |
 | 13 | command palette (⌘K) | finds a code by name | `drive.mjs` |
 | 14 | keyboard j/k/⏎/esc | moves selection / renews / closes | `workflows.mjs` |
@@ -168,7 +168,7 @@ Effect = what observable state it changes. Evidence = the check that exercised i
 | 25 | inspector: Run session probe | runs the read-only probe, renders the result | `requirements.mjs` |
 | 26 | inspector: Name / Plan / Middleman / Notes | edits the row | `workflows.mjs` |
 | 27 | inspector: Save / Discard | writes / resets | `workflows.mjs` |
-| 28 | inspector: Delete… + confirm | deletes a never-issued code | `invariants.mjs` I5 |
+| 28 | inspector: Delete… + confirm | deletes any code; the audit row outlives it | `invariants.mjs` I5 |
 | 29 | inspector: History fold | reveals the audit trail | `requirements.mjs` |
 | 30 | inspector: Record fold | reveals provenance | `requirements.mjs` |
 | 31 | Stop drawer: "Tell them why" | toggles the message | `requirements.mjs` (new) |

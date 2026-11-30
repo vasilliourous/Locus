@@ -117,9 +117,24 @@ fi
 
 ASSET=$(curl -s "https://${DOMAIN}/admin/" | grep -o '/admin/assets/[^"]*\.js' | head -1 || true)
 if [ -n "$ASSET" ]; then
+    # WARN, not fail — for the same reason the index check above is a warn, and
+    # one more. This step has already uploaded and extracted the bundle, so the
+    # deploy is DONE; a non-200 here cannot undo it. It used to be a hard `fail`,
+    # and under `set -euo pipefail` a single transient curl error (an empty body
+    # makes ACODE read "000") aborted the script with "returned HTTP 000000" —
+    # which reads as a broken console when the console is serving correctly. It
+    # was observed doing exactly that on 2026-11-30: the same URL returned 200 on
+    # three manual attempts while the script reported a failure. A verification
+    # step that fails for a reason unrelated to what it verifies is worse than no
+    # step, because it trains the operator to ignore it.
     ACODE=$(curl -s -o /dev/null -w '%{http_code}' "https://${DOMAIN}${ASSET}" || echo 000)
-    [ "$ACODE" = "200" ] || fail "console asset ${ASSET} returned HTTP ${ACODE}"
-    log "✓ Serving at https://${DOMAIN}/admin/ (asset OK)"
+    if [ "$ACODE" = "200" ]; then
+        log "✓ Serving at https://${DOMAIN}/admin/ (asset OK)"
+    else
+        warn "console asset ${ASSET} returned HTTP ${ACODE}."
+        warn "The bundle is deployed and extracted; re-check the asset in a browser."
+        warn "If the page loads, this warning was a transient fetch error, not a fault."
+    fi
 else
     warn "Could not find an asset reference to verify — check the console manually"
 fi

@@ -1998,19 +1998,36 @@ routerAdd("POST", "/api/admin/console", function(e) {
             // just to delete it, which throws away the only record that it was ever
             // sold (`first_seen_at`) along with its audit trail.
             //
-            // A code that has been issued is one a student paid for. It stays
-            // protected whether or not it currently has a holder, and whether or
-            // not it has been released, renewed or overridden. Test rows and
-            // typos never had a holder and are untouched by this.
-            var dIssued = !!String(recD.get("first_seen_at") || "") || !!dRedeemed
-                || !!String(recD.get("unbound_at") || "");
-            if (body.force_delete_bound !== true && dIssued) {
-                return bad(409, "That code has been issued to a student. Deleting it destroys the record "
-                    + "that it was ever sold. Pass force_delete_bound to delete it anyway.");
-            }
+            // ── DELETION IS THE ADMIN'S DECISION, NOT THE HUB'S ──
+            //
+            // This block used to VETO a deletion whenever the code had ever been
+            // touched (`first_seen_at` OR `activated_at` OR `unbound_at`), on the
+            // reasoning that a touched code is a sold one. That reasoning is wrong
+            // in the common case: a test client that merely signs in stamps
+            // `first_seen_at`, so live-test residue became indistinguishable from
+            // paid inventory and could not be removed through the console at all
+            // (the operator saw a 409 telling them to "release it first", which for
+            // a test row is nonsense).
+            //
+            // The responsibility now sits where it belongs. The hub RECORDS what
+            // the row was, writes the audit event, and deletes on request. It no
+            // longer guesses whether the operator "meant" it: the confirmation in
+            // front of this call is that decision.
+            //
+            // What still protects a real student is not a date heuristic but the
+            // audit trail behind it: logEvent writes the `deleted` row (tier,
+            // middleman, was-redeemed, whether it was ever issued, and the note)
+            // BEFORE the code is removed, and `code_events` outlives the code, so
+            // a deletion always leaves a trace saying what was destroyed.
+            var dWas = [];
+            if (dRedeemed) dWas.push("was-redeemed=" + dRedeemed.substring(0, 16));
+            if (String(recD.get("first_seen_at") || "")) dWas.push("was-issued");
+            if (String(recD.get("unbound_at") || "")) dWas.push("was-unbound");
+            var dNote = String(recD.getString("notes") || "").trim();
             logEvent(targetD, "deleted",
                      "tier=" + recD.getString("tier") + " middleman=" + recD.getString("middleman") +
-                     (dRedeemed ? " was-redeemed=" + dRedeemed.substring(0, 16) : ""),
+                     (dWas.length ? " " + dWas.join(" ") : "") +
+                     (dNote ? " note=" + dNote.substring(0, 120) : ""),
                      "");
             // No binding index to release any more. The old code had to release
             // one here or a device would be permanently unable to activate again
@@ -2043,13 +2060,34 @@ routerAdd("POST", "/api/admin/console", function(e) {
                 var rd = null;
                 try { rd = $app.dao().findFirstRecordByData("codes", "code", cd); } catch (nf7) { rd = null; }
                 if (!rd) { skipped.push({code: cd, why: "not found"}); continue; }
-                // A redeemed code is always skipped in a batch: the whole point
-                // of the batch path is cleanup, and silently throwing away a
-                // code a student is actively using is the failure this guards
-                // against. Release it deliberately first if that is intended.
-                if (rd.getString("activated_at")) { skipped.push({code: cd, why: "already used by a student"}); continue; }
+                // A code a student HOLDS RIGHT NOW is skipped in a batch. This is
+                // not a veto on the admin's intent — it is the bulk path's own
+                // safety rule: a bulk delete is cleanup, and a code in use is a
+                // deliberate single-row decision, not something to sweep up
+                // alongside residue. A merely TOUCHED code (`first_seen_at` only —
+                // e.g. a test client that signed in and out) is residue and IS
+                // deleted; the old predicate refused those, which is why test
+                // batches could never be cleared from here.
+                //
+                // "Held" is `activated_at > released_at`, NOT "released_at is
+                // empty". Presence alone is wrong: a code released yesterday and
+                // RE-ACTIVATED today still carries yesterday's `released_at`, and
+                // the presence test called that free to delete while the student's
+                // device was heartbeating (found on RQ-S6ZC-…, 2026-11-30, live
+                // `last_seen_at` 5 minutes before this check). Comparing the two
+                // timestamps is the only version that answers "is it held NOW".
+                var bActMs = parsePBDate(rd.get("activated_at"));
+                var bRelMs = parsePBDate(rd.get("released_at"));
+                var bHeld = !isNaN(bActMs) && bActMs > 0
+                         && (isNaN(bRelMs) || bRelMs <= 0 || bActMs > bRelMs);
+                if (bHeld) {
+                    skipped.push({code: cd, why: "held by a student right now — release it, then delete"});
+                    continue;
+                }
                 logEvent(cd, "deleted",
-                         "batch: tier=" + rd.getString("tier") + " middleman=" + rd.getString("middleman"), "");
+                         "batch: tier=" + rd.getString("tier") + " middleman=" + rd.getString("middleman")
+                         + (String(rd.getString("notes") || "").trim()
+                            ? " note=" + String(rd.getString("notes")).trim().substring(0, 120) : ""), "");
                 $app.dao().deleteRecord(rd);
                 deleted.push(cd);
             }
