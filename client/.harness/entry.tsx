@@ -14,6 +14,7 @@
  * when the marks are confirmed.
  */
 import { SvgIcon, ThemeProvider } from '@mui/material'
+import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { createRoot } from 'react-dom/client'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 
@@ -27,6 +28,30 @@ import LogoSvg from '@/assets/image/logo.svg?react'
 import { LayoutSidebar } from '@/components/layout/layout-sidebar'
 import { chrysalisTheme } from '@/services/theme'
 import '@/assets/styles/index.scss'
+
+/*
+ * The real `LayoutSidebar` is a Tauri component: `useVisibility` asks the window
+ * API for the current window, whether it is visible, and its focus and close
+ * events. Under a plain browser those calls throw on `window.__TAURI_INTERNALS__`
+ * being undefined, so `?which=sidebar` died inside `getCurrentWindow()` before it
+ * rendered a single element — which is why the mark was only ever measured
+ * through a *copy* of the logo block, and why "is the wordmark the accent blue?"
+ * could not be answered by looking at the component that ships.
+ *
+ * These are Tauri's own mocks (`@tauri-apps/api/mocks`), the documented way to
+ * run a Tauri front end outside a webview. Only the IPC surface is faked. The
+ * theme, the stylesheet, `currentColor` and the components are the real ones.
+ */
+mockWindows('main')
+mockIPC((cmd) => (cmd === 'plugin:window|is_visible' ? true : null), {
+  shouldMockEvents: true,
+})
+
+/* The value the app's own theme resolves `primary.main` to, published for the
+ * verifier so a colour assertion compares the rendered mark against the palette
+ * rather than against a number retyped in a test. */
+;(window as unknown as { __PRIMARY_MAIN__: string }).__PRIMARY_MAIN__ =
+  chrysalisTheme.palette.primary.main
 
 /** The sidebar's logo block, copied from `layout-sidebar.tsx`. */
 const LogoBlock = () => (

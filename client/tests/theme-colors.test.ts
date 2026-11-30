@@ -587,6 +587,27 @@ describe('the wordmark says this product, not the previous one', () => {
     ).toBeGreaterThan(200)
   })
 
+  it('is drawn with curves, not traced from a raster', () => {
+    // The defect this catches, in one line: a raster trace at a 45 px cap height
+    // is one pixel per SVG unit, and a pixel boundary cannot be a curve. The
+    // traced revision shipped 219 straight segments and no `Q` at all, so every
+    // arc in the word read as a staircase — the junk the sidebar was showing.
+    // Outlines converted from a face carry the face's quadratics; a trace cannot.
+    const wm = readWordmark()
+    const d = [...wm.svg.matchAll(/\sd="([^"]*)"/g)].map((m) => m[1])
+    expect(d.length, 'logo.svg declares no path data').toBeGreaterThan(0)
+    const curves = d.reduce(
+      (n, p) => n + (p.match(/[QqCcAa]/g) ?? []).length,
+      0,
+    )
+    const lines = d.reduce((n, p) => n + (p.match(/[Ll]/g) ?? []).length, 0)
+    expect(
+      curves,
+      `the path data holds ${curves} curve commands and ${lines} line commands — ` +
+        'a wordmark drawn from a face has curves, and a traced bitmap has none',
+    ).toBeGreaterThan(40)
+  })
+
   it('is drawn on the live band the sidebar reserves', () => {
     const wm = readWordmark()
     // `layout.scss` `.the-logo` paints the wordmark with `primary.main` and

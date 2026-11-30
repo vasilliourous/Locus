@@ -3,68 +3,59 @@
 <!--
   The wordmark, `CHRYSALIS`.
 
-  This file carried the **other product's** name for the whole life of the fork —
-  five letters, from the initial commit, redrawn by nobody when the product was
-  renamed, because an image keeps its own text. It now says what the product is
-  called, in the face, weight and spacing the original was drawn in.
+  The letters are **Urbanist Black (900)** — a geometric sans by Corey Hu, SIL
+  OFL 1.1 — converted to outlines from the face's `glyf` table, curve for curve.
+  Not a raster trace: the revision before the typeface was restored rendered the
+  word into a 45-pixel-tall bitmap and traced the pixels, which is one pixel per
+  SVG unit, so 219 straight segments stood in for curves.
 
-  Kept exactly, measured off the file it replaces:
+  The face is the one the `Locus` wordmark was drawn in, identified from that
+  artwork in git history (`e699f2f`) rather than chosen. Each of its five glyphs
+  was rendered in every installed and candidate face and matched by overlap;
+  Urbanist wins on the two measurements that a raster trace cannot fake:
 
-    * the live band. Cap top at y = 16, baseline at y = 61, and a `viewBox` 27
-      units tall — the original's own numbers. The sidebar still renders the
-      wordmark in a 27 px box; nothing about the layout moved.
-    * the weight: a stem of ~8.6 units at a 45-unit cap, which is what lets a
-      27 px wordmark sit beside a 36 px glyph instead of thinning to a hairline.
-    * the tracking, ~6.5 units cap-to-cap, and the `L`'s block arm, so an
-      uppercase `L` can never read as a lowercase `l` at 16 px.
+    * width. The drawn `Locus` sets 3.427 cap-widths across; Urbanist Black sets
+      3.485, where Arial-metric Liberation Sans — the face this file used to
+      name — sets 4.127, which is the "too wide, not our type" the sidebar was
+      showing. `CHRYSALIS` here is 351.78 units wide at a 45-unit cap;
+    * weight. The drawn stem is 0.231 of the cap; Urbanist Black draws 0.214,
+      where Liberation Sans Bold draws 0.209 and Noto Sans Black 0.271.
 
-  What changed is the word, so the box is wider. Nothing else moved.
+  The geometry is the artwork's own grid, unchanged, so the sidebar's box and
+  slot do not move:
 
-  **The box is the ink box, and it was not.** The viewBox read `0 0 376 27`
-  while the outlines run from `y = 15.01` (cap top, includes the `L`'s overshoot
-  above `16`) to `y = 61.68` (baseline plus the round overshoot below `61`) —
-  46.67 units of drawing shown through a 27-unit window. `preserveAspectRatio`
-  centres content in its box, so the whole word sat *above* centre and the
-  sidebar's 27 px slot then swallowed the overhang. Two marks were meant to sit
-  on one cap line and neither was on the line it was drawn for.
+    * cap height 45 units, cap top at y = 16, baseline at y = 61;
+    * the face's own advances and sidebearings — no tracking was added;
+    * the ink runs y = 15.16..61.84, the 45 units of cap plus the 0.84 the round
+      letters overshoot at each end. It is centred in the 376-unit box, x =
+      12.11..363.89, which is what keeps `viewBox` at the 376:47 ratio that
+      `layout.scss` sizes by and `client/.harness/verify.mjs` asserts.
 
-  The viewBox is now the ink box, `0 15 376 47`: 47 units tall to hold 46.67 of
-  ink with a hair of floor under the baseline, and 376 wide to keep the `L`'s
-  block arm clear of the edge. Nothing was redrawn — the path data is unchanged,
-  so the letterforms are the ones that were measured. A box that is its own ink
-  is the one arrangement where `preserveAspectRatio` has nothing to move and the
-  wordmark's cap line is a number the sidebar can align to.
+  **No `width`/`height` attributes, deliberately.** A presentational size is an
+  *intrinsic* size an SVG will not shrink below, so a stated width cropped the
+  mark in a narrow sidebar, and no size at all let `width: auto` resolve to 0 —
+  the mark rendered 0×0 and invisible.
 
-  **No `width`/`height` attributes, deliberately.** There used to be a pair
-  reading `376`/`27` — the second wrong for the same reason the viewBox was, and
-  the first a fixed width the sidebar's 159 px slot did not always have. A
-  presentational attribute is outranked by CSS but is still an *intrinsic* size
-  an SVG will not shrink below, so stating one here meant the mark either
-  overflowed a narrow sidebar or was cropped by it. The viewBox is the only
-  geometry this file gives, and `layout.scss` supplies the rest.
+  **Colour is inherited, never stated.** The paths carry no fill of their own;
+  the single `currentColor` rule below paints them, and `layout-sidebar.tsx` sets
+  that from `theme.palette.primary.main` — the accent. One asset, one appearance,
+  and no literal: `COLOURS.md` is the single home for every colour, and §49 of
+  `server/scripts/check-consistency.sh` fails the build on a hex value anywhere
+  else. The consequence is deliberate: opened on its own the file draws black,
+  because an SVG with nothing to inherit from has no accent to resolve. In the
+  app resolves it to the accent, and `client/.harness/verify.mjs` loads the real
+  `LayoutSidebar` and asserts the rendered `fill` equals the theme's
+  `primary.main` — so "blue in the app" is a check, not an observation.
 
-  The letters are **outlines, not a font**, set in a face the app already renders
-  with: `_theme.tsx`'s stack falls through to `Arial`, and Liberation Sans is its
-  metric-compatible equivalent (SIL OFL 1.1, drawn on Arial's advance widths). So
-  this is the product's own type baked to geometry — which keeps the sidebar from
-  re-typing the name in JSX whenever it is edited, and keeps a 200 KB font out of
-  the bundle.
-
-  Colour is inherited, never stated. The paths carry no fill of their own; the
-  single `currentColor` rule below paints them, and `layout-sidebar.tsx` sets
-  that from `theme.palette.primary.main`. One asset, one appearance, and no
-  literal — `/COLOURS.md` §8.
 -->
 <style>.wm{fill:currentColor;fill-rule:nonzero;}</style>
-<path class="wm" d="M17.89,61.68 L33.77,60.68 L41.72,54.72 L43.70,48.77 L35.76,46.78 L34.77,49.76 L29.80,53.73 L16.89,52.74 L12.92,48.77 L11.93,41.82 L10.94,41.82 L10.94,34.87 L11.93,34.87 L12.92,27.92 L16.89,23.94 L23.84,22.95 L23.84,21.96 L31.79,23.94 L34.77,26.92 L35.76,30.89 L44.70,27.92 L38.74,18.98 L36.75,18.98 L35.76,16.99 L29.80,16.00 L29.80,15.01 L14.91,16.00 L6.96,20.96 L2.00,30.89 L2.99,49.76 L8.95,57.70 L10.94,57.70 L11.93,59.69 L17.89,60.68 Z"/>
-<path class="wm" d="M142.00,61.68 L151.93,61.68 L155.91,53.73 L157.89,52.74 L159.88,46.78 L161.86,45.79 L161.86,43.80 L163.85,43.80 L163.85,45.79 L165.83,46.78 L167.82,52.74 L169.81,53.73 L173.78,61.68 L183.71,61.68 L167.82,35.86 L167.82,16.00 L157.89,16.00 L157.89,35.86 L155.91,39.83 L153.92,40.82 L152.93,44.80 L150.94,45.79 L149.95,49.76 L147.96,50.75 L146.97,54.72 L144.98,55.72 L143.99,59.69 L142.00,60.68 Z"/>
-<path class="wm" d="M200.59,61.68 L212.50,61.68 L222.43,56.71 L224.42,49.76 L215.48,48.77 L215.48,50.75 L211.51,54.72 L201.58,54.72 L198.60,52.74 L197.61,47.77 L202.57,43.80 L217.47,40.82 L221.44,38.84 L225.41,33.87 L225.41,23.94 L223.43,19.97 L220.45,18.98 L219.45,16.99 L212.50,16.00 L212.50,15.01 L200.59,15.01 L200.59,16.00 L193.64,16.99 L192.64,18.98 L189.67,19.97 L186.69,27.92 L195.62,28.91 L196.62,25.93 L202.57,21.96 L210.52,21.96 L210.52,22.95 L215.48,23.94 L216.47,25.93 L216.47,30.89 L214.49,32.88 L197.61,36.85 L189.67,42.81 L188.67,52.74 L190.66,56.71 L196.62,60.68 L200.59,60.68 Z"/>
-<path class="wm" d="M349.53,61.68 L361.44,61.68 L371.37,56.71 L373.36,49.76 L364.42,48.77 L364.42,50.75 L360.45,54.72 L350.52,54.72 L347.54,52.74 L346.55,47.77 L351.51,43.80 L366.41,40.82 L370.38,38.84 L374.35,33.87 L374.35,23.94 L372.37,19.97 L369.39,18.98 L368.39,16.99 L361.44,16.00 L361.44,15.01 L349.53,15.01 L349.53,16.00 L342.58,16.99 L341.59,18.98 L338.61,19.97 L335.63,27.92 L344.56,28.91 L345.56,25.93 L351.51,21.96 L359.46,21.96 L359.46,22.95 L364.42,23.94 L365.42,25.93 L365.42,30.89 L363.43,32.88 L346.55,36.85 L338.61,42.81 L337.61,52.74 L339.60,56.71 L345.56,60.68 L349.53,60.68 Z"/>
-<path class="wm" d="M50.65,60.68 L60.58,60.68 L60.58,42.81 L80.44,42.81 L80.44,60.68 L89.38,60.68 L89.38,16.00 L80.44,16.00 L80.44,34.87 L60.58,34.87 L60.58,16.00 L50.65,16.00 L50.65,59.69 Z"/>
-<path class="wm" d="M97.32,60.68 L125.12,60.68 L135.05,55.72 L137.04,51.75 L136.05,40.82 L134.06,39.83 L134.06,37.84 L132.08,37.84 L131.08,35.86 L127.11,33.87 L129.10,32.88 L132.08,25.93 L134.06,24.94 L134.06,22.95 L139.03,16.99 L139.03,16.00 L128.10,16.00 L128.10,17.99 L126.12,18.98 L125.12,22.95 L123.14,23.94 L123.14,25.93 L121.15,26.92 L118.17,32.88 L107.25,32.88 L107.25,16.00 L97.32,16.00 L97.32,59.69 Z"/>
-<path class="wm" d="M246.26,60.68 L258.18,60.68 L259.17,54.72 L261.16,52.74 L263.14,43.80 L265.13,41.82 L266.12,35.86 L268.11,33.87 L270.09,24.94 L274.07,16.99 L274.07,16.00 L264.14,16.00 L261.16,27.92 L243.28,27.92 L239.31,16.00 L230.38,16.00 L246.26,59.69 Z"/>
-<path class="wm" d="M280.02,60.68 L289.95,60.68 L289.95,22.95 L313.78,22.95 L313.78,16.00 L280.02,16.00 L280.02,59.69 Z"/>
-<path class="wm" d="M319.74,60.68 L329.67,60.68 L329.67,16.00 L319.74,16.00 L319.74,59.69 Z"/>
-<path class="wm" d="M108.24,53.73 L107.25,53.73 L107.25,39.83 L121.15,39.83 L127.11,42.81 L127.11,50.75 L125.12,52.74 L109.24,53.73 Z"/>
-<path class="wm" d="M252.22,52.74 L251.23,52.74 L247.26,37.84 L245.27,35.86 L245.27,34.87 L258.18,34.87 L253.21,51.75 L252.22,51.75 Z"/>
+<path class="wm" d="M34.23,61.84Q29.66,61.84 25.65,60.02Q21.63,58.20 18.59,54.99Q15.55,51.77 13.83,47.55Q12.11,43.32 12.11,38.50Q12.11,33.65 13.83,29.42Q15.55,25.19 18.59,21.99Q21.63,18.80 25.65,16.98Q29.66,15.16 34.23,15.16Q39.69,15.16 44.29,17.69Q48.89,20.21 51.91,24.42L43.29,29.05Q41.62,27.12 39.28,25.96Q36.93,24.81 34.23,24.81Q31.66,24.81 29.39,25.87Q27.13,26.93 25.41,28.81Q23.69,30.69 22.72,33.16Q21.76,35.64 21.76,38.50Q21.76,41.33 22.72,43.80Q23.69,46.28 25.41,48.16Q27.13,50.04 29.39,51.12Q31.66,52.19 34.23,52.19Q36.93,52.19 39.28,51.02Q41.62,49.85 43.29,47.89L51.91,52.58Q48.89,56.76 44.29,59.30Q39.69,61.84 34.23,61.84Z"/>
+<path class="wm" d="M84.56,16.00L94.21,16.00L94.21,61.00L84.56,61.00L84.56,41.71L68.62,41.71L68.62,61.00L58.98,61.00L58.98,16.00L68.62,16.00L68.62,32.07L84.56,32.07Z"/>
+<path class="wm" d="M101.92,61.00L101.92,16.00L120.24,16.00Q123.94,16.00 126.93,17.86Q129.92,19.73 131.67,22.86Q133.42,26.00 133.42,29.76Q133.42,32.65 132.46,35.14Q131.49,37.63 129.71,39.54Q127.92,41.46 125.51,42.61L136.19,61.00L125.06,61.00L114.91,43.51L111.56,43.51L111.56,61.00ZM111.56,33.87L119.09,33.87Q120.37,33.87 121.43,33.21Q122.49,32.55 123.14,31.46Q123.78,30.37 123.78,29.05Q123.78,27.73 123.14,26.64Q122.49,25.55 121.43,24.89Q120.37,24.23 119.09,24.23L111.56,24.23Z"/>
+<path class="wm" d="M170.19,16.00L181.57,16.00L165.95,40.75L165.95,61.00L156.31,61.00L156.31,40.75L140.69,16.00L152.06,16.00L161.13,30.27Z"/>
+<path class="wm" d="M203.81,61.84Q200.02,61.84 196.55,60.63Q193.08,59.42 190.47,57.16Q187.87,54.89 186.71,51.74L195.78,48.40Q196.10,49.33 197.21,50.20Q198.32,51.07 200.02,51.63Q201.72,52.19 203.81,52.19Q205.74,52.19 207.45,51.63Q209.15,51.07 210.21,50.07Q211.27,49.08 211.27,47.76Q211.27,46.41 210.16,45.52Q209.05,44.64 207.33,44.11Q205.61,43.58 203.81,43.32Q198.93,42.61 195.06,40.99Q191.18,39.37 188.95,36.51Q186.71,33.65 186.71,29.24Q186.71,25.03 189.09,21.87Q191.47,18.70 195.38,16.93Q199.28,15.16 203.81,15.16Q207.61,15.16 211.09,16.37Q214.58,17.58 217.19,19.86Q219.79,22.14 220.91,25.32L211.85,28.60Q211.53,27.67 210.42,26.82Q209.31,25.96 207.61,25.42Q205.90,24.87 203.81,24.87Q201.95,24.84 200.25,25.42Q198.54,26.00 197.45,26.99Q196.36,27.99 196.36,29.24Q196.36,30.98 197.39,31.83Q198.41,32.68 200.10,33.04Q201.79,33.39 203.81,33.68Q208.44,34.35 212.33,36.09Q216.22,37.83 218.57,40.72Q220.91,43.61 220.91,47.76Q220.91,51.97 218.55,55.13Q216.19,58.30 212.30,60.07Q208.41,61.84 203.81,61.84Z"/>
+<path class="wm" d="M243.03,16.00L253.89,16.00L270.22,61.00L260.00,61.00L257.43,53.93L239.49,53.93L236.92,61.00L226.70,61.00ZM243.03,44.29L253.89,44.29L248.43,29.37Z"/>
+<path class="wm" d="M276.65,61.00L276.65,16.00L286.29,16.00L286.29,51.36L303.97,51.36L303.97,61.00Z"/>
+<path class="wm" d="M312.01,61.00L312.01,16.00L321.65,16.00L321.65,61.00Z"/>
+<path class="wm" d="M346.79,61.84Q342.99,61.84 339.52,60.63Q336.05,59.42 333.45,57.16Q330.84,54.89 329.69,51.74L338.75,48.40Q339.07,49.33 340.18,50.20Q341.29,51.07 342.99,51.63Q344.70,52.19 346.79,52.19Q348.71,52.19 350.42,51.63Q352.12,51.07 353.18,50.07Q354.24,49.08 354.24,47.76Q354.24,46.41 353.13,45.52Q352.02,44.64 350.31,44.11Q348.59,43.58 346.79,43.32Q341.90,42.61 338.03,40.99Q334.15,39.37 331.92,36.51Q329.69,33.65 329.69,29.24Q329.69,25.03 332.06,21.87Q334.44,18.70 338.35,16.93Q342.25,15.16 346.79,15.16Q350.58,15.16 354.07,16.37Q357.55,17.58 360.16,19.86Q362.76,22.14 363.89,25.32L354.82,28.60Q354.50,27.67 353.39,26.82Q352.28,25.96 350.58,25.42Q348.87,24.87 346.79,24.87Q344.92,24.84 343.22,25.42Q341.51,26.00 340.42,26.99Q339.33,27.99 339.33,29.24Q339.33,30.98 340.36,31.83Q341.39,32.68 343.07,33.04Q344.76,33.39 346.79,33.68Q351.41,34.35 355.30,36.09Q359.19,37.83 361.54,40.72Q363.89,43.61 363.89,47.76Q363.89,51.97 361.52,55.13Q359.16,58.30 355.27,60.07Q351.38,61.84 346.79,61.84Z"/>
 </svg>

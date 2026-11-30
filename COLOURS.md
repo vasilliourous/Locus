@@ -381,17 +381,33 @@ had rather than replaced with a new logo:
 
 - **Same grid.** Cap top at y = 16, baseline at y = 61 — the original's own
   numbers, kept. The `viewBox` is not 27 units, and that is a correction rather
-  than a change of design: the outlines run 46.67 units from cap top to baseline,
-  so the `27` this paragraph used to name was a window over a third of the
-  drawing. `viewBox="0 15 376 47"` is the ink box itself, so nothing is cropped
-  and `preserveAspectRatio` has nothing to move. The file's own comment carries
-  the measurement.
-- **Same weight.** A stem of ~8.6 units at a 45-unit cap. That is the original's
-  weight, and it is what keeps the wordmark from thinning out beside the glyph.
-- **Same tracking**, ~6.5 units cap-to-cap, and the `L`'s block arm, so an
-  uppercase `L` can never read as a lowercase `l` at 16 px.
-- **Same paint rule** as every other mark: `fill: currentColor`, never a literal,
-  with the sidebar's `primary.main` supplying it.
+  than a change of design: the ink runs **46.68 units**, from y = 15.16 to
+  y = 61.84 — the 45 between cap top and baseline, plus 0.84 of overshoot at each
+  end, where `C` and `S` are round. So the `27` this paragraph used to name was a
+  window over just over half the drawing. `viewBox="0 15 376 47"` is the slot's
+  ratio with the drawn word centred in it (x = 12.11..363.89), which is what lets
+  the sidebar's box and its `aspect-ratio` stay exactly as they were.
+- **The face the old mark was drawn in.** Urbanist Black (900) — geometric, SIL
+  OFL — identified from the `Locus` artwork in git history rather than chosen:
+  each of that drawing's five glyphs was rendered in every installed and
+  candidate face and matched, and Urbanist wins on the two things a raster trace
+  cannot fake. **Width:** the drawn `Locus` sets 3.427 cap-widths across, Urbanist
+  Black sets 3.485, where Arial-metric Liberation Sans sets 4.127 — that excess is
+  the "our type is gone" the sidebar was showing. **Weight:** the drawn stem is
+  0.231 of the cap; Urbanist Black draws 0.214 (9.64 units at a 45-unit cap),
+  where Liberation Sans Bold draws 0.209 and Noto Sans Black 0.271.
+- **The face's own spacing**, its advances and sidebearings — gaps of 4.5 to 8.0
+  units across `CHRYSALIS` — with no tracking added. The face ships no `kern`
+  table at all (its kerning lives in `GPOS`, which this conversion does not
+  apply), so the spacing is the design's, uncorrected.
+- **Same paint rule as every other mark.** `fill: currentColor`, never a literal,
+  with the sidebar's `primary.main` supplying it. The consequence is deliberate
+  and worth naming: opened on its own the file draws **black**, because an SVG
+  with nothing to inherit from has no accent to resolve. It is blue in the one
+  place it is rendered. Baking the accent in was tried and reverted — §49 of
+  `server/scripts/check-consistency.sh` fails the build on a colour value outside
+  this file, and `logo.svg` is not in its `COLOUR_BEARING_SVG` exemption list
+  because the wordmark's colour is the palette's, not the artwork's.
 
 It is also **wider**, and the pair had to be re-proportioned for it. The sidebar
 that holds it is `.layout-content__left` at `flex: 1 0 200px` against a

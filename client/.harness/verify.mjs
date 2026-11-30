@@ -49,7 +49,7 @@ const measure = () =>
       word: box(word),
       // The ink, as a fraction of each box, measured from the artwork.
       glyphInkRatio: 222.77 / 240,
-      wordInkRatio: 46.67 / 47,
+      wordInkRatio: 46.68 / 47,
       slot: document.querySelector('.the-logo > div').getBoundingClientRect()
         .width,
     }
@@ -128,6 +128,58 @@ check(
     `${m.glyph.w}px — a mark should not change size with the layout`,
 )
 check(rail.word === 'none', 'the wordmark is still drawn in the 72px rail')
+
+// 7. The wordmark is the app's accent, measured in the REAL component.
+//
+// Every other check here measures a copy of the logo block, because the real
+// `LayoutSidebar` needs Tauri's window API and a plain browser has none. That
+// left the one question nobody could answer by looking at this harness: with no
+// theme around it the SVG draws black, so is it blue in the app, or was the
+// blackness hiding a broken `currentColor` everywhere?
+//
+// It is blue, and this is the assertion that keeps it so: the computed `fill` of
+// the rendered path must equal `primary.main` as the app's own theme resolves it.
+// `currentColor` resolving, the wrapper supplying it, and no stylesheet
+// overriding `fill` are three separate failures that all land on this one value.
+const hexToRgb = (hex) => {
+  const n = parseInt(hex.replace('#', ''), 16)
+  return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`
+}
+
+await page.goto(`${BASE}?which=sidebar`, { waitUntil: 'networkidle' })
+await page.waitForTimeout(400)
+const mark = await page.evaluate(() => {
+  const wm = [...document.querySelectorAll('svg')].find(
+    (s) => s.getAttribute('viewBox') === '0 15 376 47',
+  )
+  if (!wm) return null
+  return {
+    fill: getComputedStyle(wm.querySelector('path')).fill,
+    expected: window.__PRIMARY_MAIN__,
+    // The real sidebar draws its nav; a blank or errored page draws nothing.
+    navItems: document.querySelectorAll(
+      '.layout-content__left a, .layout-content__left li',
+    ).length,
+  }
+})
+
+check(mark !== null, 'the real LayoutSidebar did not render the wordmark')
+if (mark) {
+  check(
+    mark.navItems > 0,
+    'the real sidebar rendered no nav items — this is an error page, not the app',
+  )
+  check(
+    typeof mark.expected === 'string' &&
+      /^#[0-9a-fA-F]{6}$/.test(mark.expected),
+    `the harness published primary.main as ${mark.expected}, which is not a colour`,
+  )
+  check(
+    mark.fill === hexToRgb(mark.expected ?? '#000000'),
+    `the wordmark draws ${mark.fill} in the real sidebar but the theme's ` +
+      `primary.main is ${mark.expected} — the mark is not the app's accent`,
+  )
+}
 
 await browser.close()
 
