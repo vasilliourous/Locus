@@ -413,6 +413,13 @@ async fn retry_download_over_maintenance(
     );
     let sent = crate::chrysalis::activation_tunnel::while_in_flight(retry.client().get(url).send()).await;
     if !crate::chrysalis::activation_tunnel::log_retry_outcome(&sent) {
+        if crate::chrysalis::activation_tunnel::note_engine_gone().await {
+            // Restarted, not re-routed; the request never left this machine.
+            return Err(anyhow::anyhow!(
+                "{}",
+                crate::chrysalis::activation_tunnel::engine_dead_message()
+            ));
+        }
         return Err(anyhow::anyhow!(
             "could not reach {url} directly ({error:#}), and the maintenance tunnel also failed"
         ));

@@ -526,8 +526,12 @@ pub async fn beat(credential: &Credential, fingerprint: &str) -> BeatOutcome {
             // failed attempt exactly once, and its response is read through
             // `read_beat` — the same rules as the direct path below, so the two
             // routes cannot diverge in how they read the hub's answer.
-            if let Some(response) = retry_beat_over_maintenance(&error, hub.as_str(), &body).await {
-                return read_beat(response).await;
+            match retry_beat_over_maintenance(&error, hub.as_str(), &body).await {
+                Ok(Some(response)) => return read_beat(response).await,
+                Ok(None) => {}
+                // The local engine had died. Restarted, not re-routed, and reported
+                // in words that do not describe the network.
+                Err(engine_dead) => return BeatOutcome::Unreachable { reason: engine_dead },
             }
 
             // A reset during the handshake — or a refusal — means the network is
@@ -598,9 +602,9 @@ async fn retry_beat_over_maintenance<B: serde::Serialize + Sync>(
     error: &reqwest::Error,
     hub: &str,
     body: &B,
-) -> Option<reqwest::Response> {
+) -> Result<Option<reqwest::Response>, String> {
     if !crate::chrysalis::activation_tunnel::note_failure_and_decide_retry(error) {
-        return None;
+        return Ok(None);
     }
     // `_retry`, not `hub_client_for`: this call site may START a maintenance engine.
     // A heartbeat on a device that dropped its plan tunnel is exactly when an engine
@@ -618,7 +622,7 @@ async fn retry_beat_over_maintenance<B: serde::Serialize + Sync>(
                     "the direct heartbeat produced no response, and no maintenance route could be \
                      formed ({reason:?}); the beat was not retried through it"
                 );
-                return None;
+                return Ok(None);
             }
         };
     tracing::warn!(
@@ -630,10 +634,12 @@ async fn retry_beat_over_maintenance<B: serde::Serialize + Sync>(
     )
     .await;
     if crate::chrysalis::activation_tunnel::log_retry_outcome(&sent) {
-        sent.ok()
-    } else {
-        None
+        return Ok(sent.ok());
     }
+    if crate::chrysalis::activation_tunnel::note_engine_gone().await {
+        return Err(crate::chrysalis::activation_tunnel::engine_dead_message().to_owned());
+    }
+    Ok(None)
 }
 
 /// Turns a heartbeat response into an outcome.

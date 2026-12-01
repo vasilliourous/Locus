@@ -412,8 +412,13 @@ where
             // stream: it arrives as a decode error, not a reset, so
             // `Failure::classify` reports `Transport` and the older tunnel retry
             // never fires on the network this exists for.
-            if let Some(response) = retry_over_maintenance(&error, path, &hub, &body).await {
-                return parse_hub_response(response).await;
+            match retry_over_maintenance(&error, path, &hub, &body).await {
+                Ok(Some(response)) => return parse_hub_response(response).await,
+                Ok(None) => {}
+                // The local engine had died. That is not a reason to try another
+                // route: it is a restart, and the message must not describe the
+                // network this request never reached.
+                Err(engine_dead) => return Err(engine_dead),
             }
 
             // Before giving up, consider that the network may be blocking the hub
@@ -479,9 +484,9 @@ async fn retry_over_maintenance<B: Serialize + Sync>(
     path: &str,
     hub: &str,
     body: &B,
-) -> Option<reqwest::Response> {
+) -> Result<Option<reqwest::Response>> {
     if !crate::chrysalis::activation_tunnel::note_failure_and_decide_retry(error) {
-        return None;
+        return Ok(None);
     }
     let url = format!("{hub}{path}");
     // `_retry`, not `hub_client_for`: this is the one call site allowed to START a
@@ -502,7 +507,7 @@ async fn retry_over_maintenance<B: Serialize + Sync>(
                 "the direct connection produced no response, and no maintenance route could be \
                  formed ({reason:?}); {path} was not retried through it"
             );
-            return None;
+            return Ok(None);
         }
     };
     tracing::warn!(
@@ -511,10 +516,16 @@ async fn retry_over_maintenance<B: Serialize + Sync>(
     );
     let sent = crate::chrysalis::activation_tunnel::while_in_flight(retry.client().post(&url).json(body).send()).await;
     if crate::chrysalis::activation_tunnel::log_retry_outcome(&sent) {
-        sent.ok()
-    } else {
-        None
+        return Ok(sent.ok());
     }
+    if crate::chrysalis::activation_tunnel::note_engine_gone().await {
+        // A restart, not a route change: the request never left this machine.
+        return Err(anyhow::anyhow!(
+            "{}",
+            crate::chrysalis::activation_tunnel::engine_dead_message()
+        ));
+    }
+    Ok(None)
 }
 
 /// Reads a hub response body and parses it.

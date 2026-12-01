@@ -486,11 +486,18 @@ async fn probe_hub(hub: &str, body: &ProbeRequest, url: &str) -> Result<(u16, St
                     let text = response.text().await.unwrap_or_default();
                     Ok((status, text))
                 }
-                Err(tunnel_error) => Err(anyhow::anyhow!(
-                    "the hub could not be reached directly ({:?}) and the free tunnel failed too \
-                     ({tunnel_error}). Your network is blocking both.",
-                    Failure::classify(&error)
-                )),
+                Err(tunnel_error) => {
+                    if activation_tunnel::note_engine_gone().await {
+                        // The local engine had died: restarted, and reported without
+                        // describing a network the request never reached.
+                        return Err(anyhow::anyhow!("{}", activation_tunnel::engine_dead_message()));
+                    }
+                    Err(anyhow::anyhow!(
+                        "the hub could not be reached directly ({:?}) and the free tunnel failed too \
+                         ({tunnel_error}). Your network is blocking both.",
+                        Failure::classify(&error)
+                    ))
+                }
             }
         }
     }

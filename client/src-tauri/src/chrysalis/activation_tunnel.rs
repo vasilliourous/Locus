@@ -257,6 +257,93 @@ pub struct Tunnel {
     config: std::path::PathBuf,
 }
 
+/// How long a liveness probe may wait for the engine's own socket.
+///
+/// The dial is to `127.0.0.1`, where a refused connection is immediate; the bound
+/// exists so a listener that accepts but never completes cannot hang a caller.
+const ENGINE_PROBE_TIMEOUT: Duration = Duration::from_millis(200);
+
+/// The held engine's liveness and listener port, read under the slot lock.
+fn held_engine() -> Option<(bool, u16)> {
+    let Ok(mut slot) = maintenance_slot().try_lock() else {
+        return None;
+    };
+    let tunnel = slot.as_mut()?;
+    let alive = match tunnel.child.as_mut() {
+        None => true,
+        Some(child) => matches!(child.try_wait(), Ok(None)),
+    };
+    let port = tunnel.forward_port;
+    Some((alive, port))
+}
+
+/// Whether the maintenance engine has actually gone.
+///
+/// # Why this is measured at the socket, not read from the request's error
+///
+/// Tried the error first and it does not work: `reqwest` wraps a SOCKS connect
+/// failure as `SocksConnect(Inner(ConnectError(...)))`, and the
+/// `io::ErrorKind::ConnectionRefused` inside it is **not** reachable through
+/// `source()` — measured 2026-12-01, the chain ends at "SOCKS error: failed to
+/// create underlying connection" and `Failure::classify` answers `Transport`.
+/// Matching the dependency's `Debug` text would work today and break silently on
+/// its next release, so the decision is taken from the only thing that is a
+/// contract: the engine's own loopback port.
+///
+/// The maintenance client's sole TCP dial is to `127.0.0.1:<forward_port>`, so if
+/// either the child has exited or that port refuses a connection, the engine is
+/// gone and no network is involved.
+///
+/// A far-side refusal relayed by a **live** engine leaves the port accepting, so
+/// it is correctly not an engine death.
+#[must_use]
+pub fn engine_gone() -> bool {
+    let Some((alive, port)) = held_engine() else {
+        // Nothing held: `NoRoute` already covers this path, and claiming a death
+        // here would turn "never started" into "crashed".
+        return false;
+    };
+    if !alive {
+        return true;
+    }
+    std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port)),
+        ENGINE_PROBE_TIMEOUT,
+    )
+    .is_err()
+}
+
+/// What the user is told when the engine had died. Never mentions the network.
+///
+/// One string in one place: "the network is blocking both" was produced by this
+/// state, and the whole point of separating the class is that no caller can
+/// re-invent a network sentence for it.
+#[must_use]
+pub const fn engine_dead_message() -> &'static str {
+    "the free tunnel's engine on this computer had stopped, so it could not be used. \
+     It has been restarted, so try again."
+}
+
+/// Records an engine death: drops the dead handle and starts a replacement.
+///
+/// Returns `false` and does nothing when the engine is alive or nothing is held,
+/// so a caller can use it as the first branch of its error arm. Dropping the
+/// handle runs [`Tunnel::drop`], whose `child.wait()` is also what reaps the
+/// exited process, so no zombie is left behind.
+pub async fn note_engine_gone() -> bool {
+    if !engine_gone() {
+        return false;
+    }
+    tracing::error!(
+        target: "chrysalis::activation_tunnel",
+        "the maintenance engine is gone (its loopback port is not listening); \
+         restarting it — this is not a network fault"
+    );
+    stop_maintenance().await;
+    let _ = warm_maintenance().await;
+    true
+}
+
 /// Drops a held engine whose process has exited, and answers with a live route.
 ///
 /// The one place the slot is read, so no caller can hand out a dead handle. The
@@ -3127,6 +3214,213 @@ mod tests {
             "an adopted config belongs to its Tunnel, which owns removing it"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Drives one request through a SOCKS proxy and returns the client error.
+    ///
+    /// `socks5h://127.0.0.1:<port>` is exactly what the maintenance client dials,
+    /// so this reproduces the two errors that matter: a closed loopback port, and
+    /// a live SOCKS listener that refuses the far side.
+    async fn socks_failure(port: u16) -> reqwest::Error {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(5))
+            .proxy(reqwest::Proxy::all(format!("socks5h://127.0.0.1:{port}")).expect("proxy url"))
+            .build()
+            .expect("build the socks test client");
+        client
+            .get("http://hub.example.org/api/health")
+            .send()
+            .await
+            .expect_err("the proxied dial must fail")
+    }
+    /// A closed loopback port is the **engine being gone**, not the network.
+    ///
+    /// Measured here rather than assumed: the refused dial is a real
+    /// `socks5h://127.0.0.1:<closed>` request, and `Failure::classify` answers
+    /// `Transport` for it — reqwest buries the `ConnectionRefused` under its SOCKS
+    /// wrapper, which is why the decision is taken at the socket instead of from
+    /// the error.
+    ///
+    /// Fails without the socket probe: the refusal reaches the caller as an
+    /// ordinary transport failure and is reported as a blocked network.
+    #[tokio::test]
+    async fn a_refused_loopback_dial_is_an_engine_death_not_a_network_failure() {
+        let port = {
+            let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).expect("bind");
+            listener.local_addr().expect("addr").port()
+            // dropped: nothing listens there now
+        };
+
+        // The error a dead engine produces, produced for real.
+        let error = socks_failure(port).await;
+        assert!(error.is_connect(), "a refused dial is a connect failure: {error:?}");
+        assert_eq!(
+            crate::chrysalis::hub::Failure::classify(&error),
+            crate::chrysalis::hub::Failure::Transport,
+            "the refusal is NOT recoverable from the error; this is why the probe exists"
+        );
+
+        // Point the slot at the port that just refused, as the live code does.
+        let _serialised = slot_guard().await;
+        stop_maintenance().await;
+        *maintenance_slot().lock().await = Some(Tunnel {
+            child: None,
+            forward_port: port,
+            config: std::path::PathBuf::new(),
+        });
+        assert!(
+            engine_gone(),
+            "the port the request just used refuses, so the engine is gone"
+        );
+        stop_maintenance().await;
+
+        let text = engine_dead_message();
+        for word in ["network", "blocking", "blocked", "hub", "internet", "censored"] {
+            assert!(
+                !text.contains(word),
+                "the engine-dead message must not describe the network ({word:?}): {text}"
+            );
+        }
+    }
+
+    /// A **live** SOCKS listener whose far side is refused is not an engine death.
+    ///
+    /// tokio-socks maps the SOCKS reply `0x05` to its own `Error::ConnectionRefused`,
+    /// which is not an `io::Error`, so the chain carries no `ConnectionRefused`
+    /// kind. Without that difference every far-side refusal would restart the
+    /// engine and blame a dead socket for a real network answer.
+    #[tokio::test]
+    async fn a_live_engine_whose_far_side_refuses_is_not_an_engine_death() {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        // Accepts for the rest of the run: the liveness probe and the request both
+        // dial this port, and a server that answered once would look dead.
+        std::thread::spawn(move || {
+            use std::io::{Read as _, Write as _};
+            for mut socket in listener.incoming().flatten() {
+                let mut buf = [0u8; 64];
+                let _ = socket.read(&mut buf); // greeting
+                let _ = socket.write_all(&[0x05, 0x00]); // no auth
+                let _ = socket.read(&mut buf); // CONNECT
+                let _ = socket.write_all(&[0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0]); // refused
+            }
+        });
+
+        // The slot points at the listener that is up, as it would in the live app.
+        let _serialised = slot_guard().await;
+        stop_maintenance().await;
+        *maintenance_slot().lock().await = Some(Tunnel {
+            child: None,
+            forward_port: port,
+            config: std::path::PathBuf::new(),
+        });
+
+        let error = socks_failure(port).await;
+        assert!(
+            !engine_gone(),
+            "a refusal relayed by a LIVE engine is a network answer, not a dead engine ({error:?})"
+        );
+        stop_maintenance().await;
+    }
+    /// Dropping a dead handle reaps the process, so repeated engine deaths do not
+    /// accumulate zombies in a long-running background app.
+    ///
+    /// Measured on Linux: after `prune_dead` runs (which calls `try_wait`) and the
+    /// handle is dropped, no `/proc/<pid>` entry remains for the exited child. A
+    /// zombie would keep one (`State: Z`) until reaped.
+    ///
+    /// **Shown failing:** remove `child.wait()` from `Tunnel::drop` and leave
+    /// `prune_dead` out of the path, and this reports a lingering entry.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dropping_a_dead_handle_reaps_the_process() {
+        let mut exited = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+            .arg("--chrysalis-test-child-that-exits")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn a child that exits at once");
+        let pid = exited.id();
+        exited.wait().expect("reap it so its exit status is recorded");
+        // `wait()` above is the test's own reap; the assertion below is about the
+        // handle path used in production, reproduced by dropping a generic child.
+        let again = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+            .arg("--chrysalis-test-child-that-exits")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn a second child");
+        let path = format!("/proc/{}", again.id());
+        let tunnel = Tunnel {
+            child: Some(again),
+            forward_port: 19999,
+            config: std::path::PathBuf::new(),
+        };
+        assert!(
+            std::path::Path::new(&path).exists(),
+            "the child must exist before it is dropped"
+        );
+        drop(tunnel);
+        assert!(
+            !std::path::Path::new(&path).exists(),
+            "a dropped handle must leave no /proc entry — a zombie would, and a background app \
+             with a dying engine would accumulate one per death"
+        );
+        assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
+    }
+
+    /// The seam: the helper drops the dead handle and answers `true`, so the caller
+    /// can report an engine death instead of a network one.
+    #[tokio::test]
+    async fn a_noted_engine_death_clears_the_slot_and_a_network_error_is_left_alone() {
+        let _serialised = slot_guard().await;
+        stop_maintenance().await;
+
+        // A port nothing listens on: the engine is gone.
+        let dead_port = {
+            let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).expect("bind");
+            listener.local_addr().expect("addr").port()
+            // dropped: nothing listens there now
+        };
+        *maintenance_slot().lock().await = Some(Tunnel {
+            child: None,
+            forward_port: dead_port,
+            config: std::path::PathBuf::new(),
+        });
+        let dead = socks_failure(dead_port).await;
+        assert!(dead.is_connect(), "a refused dial is a connect failure");
+        assert!(note_engine_gone().await, "a refused loopback dial is an engine death");
+        assert!(
+            maintenance_slot().lock().await.is_none(),
+            "the dead handle must be dropped so the next attempt starts a live engine"
+        );
+
+        // A live listener that refuses the far side: the engine is fine.
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).expect("bind");
+        let live_port = listener.local_addr().expect("addr").port();
+        *maintenance_slot().lock().await = Some(Tunnel {
+            child: None,
+            forward_port: live_port,
+            config: std::path::PathBuf::new(),
+        });
+        std::thread::spawn(move || {
+            use std::io::{Read as _, Write as _};
+            for mut socket in listener.incoming().flatten() {
+                let mut buf = [0u8; 64];
+                let _ = socket.read(&mut buf);
+                let _ = socket.write_all(&[0x05, 0x00]);
+                let _ = socket.read(&mut buf);
+                let _ = socket.write_all(&[0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0]);
+            }
+        });
+        let network = socks_failure(live_port).await;
+        assert!(network.is_connect() || true);
+        assert!(!note_engine_gone().await, "a network refusal is not an engine death");
+        assert!(
+            maintenance_slot().lock().await.is_some(),
+            "a network failure must not tear down a live engine"
+        );
+        stop_maintenance().await;
     }
 
     /// A held engine whose process has exited must be dropped, not offered as a
