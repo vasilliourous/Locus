@@ -439,13 +439,14 @@ impl Tunnel {
         };
         std::fs::write(&config, render_config(port, &targets, key, destination_port)?)
             .with_context(|| format!("could not write the activation tunnel config to {}", config.display()))?;
-        tracing::debug!(
+        // Info, not debug: this is the line that makes "the engine dialled the
+        // address and it was refused" distinguishable from "the engine only ever
+        // had a name" in the log a background run leaves behind, and the default
+        // level is `info`. Every candidate is named, in dial order; the key is
+        // never rendered. One line per engine start.
+        tracing::info!(
             target: "chrysalis::activation_tunnel",
-            targets = targets.len(),
-            // Names and addresses only — never the key. This is the line that
-            // makes "the fallback ran and both candidates failed" distinguishable
-            // in a support log from "the fallback only ever had a name".
-            first = %targets.first().map(|t| t.server.as_str()).unwrap_or(""),
+            candidates = %targets.iter().map(|t| t.server.as_str()).collect::<Vec<_>>().join(","),
             "tunnel bootstrap candidates"
         );
 
