@@ -641,37 +641,19 @@ pub fn bootstrap_targets(ss_hub: &str, addr: &str) -> Vec<Target> {
 }
 
 /// The maintenance tunnel's targets: the compiled address first, the hub's name
-/// second.
+/// second — the reverse of [`bootstrap_targets`].
 ///
-/// # Why the order is the reverse of [`bootstrap_targets`]
+/// The address stays first because it is the form measured working on the network
+/// this route exists for, and it needs no resolver. The name is a second *form*,
+/// not a second presentation: an `ss` stream carries no destination name, so it can
+/// only help when the name resolves to an address other than the compiled constant.
+/// The mechanism, its evidence and its limits are in
+/// `docs/reference/MAINTENANCE-TUNNEL.md` §8.1; this comment states only what the
+/// code relies on.
 ///
-/// This tunnel's reason to exist is a network that refuses the hub *by name*, and
-/// the form measured working on that network is the address (A24,
-/// `docs/operate/CLAIMS.md` §5). Keeping it first means that network — the one
-/// this route was built for — behaves exactly as it did when the document carried
-/// only the address, and it needs no resolver at all.
-///
-/// # What a name candidate can and cannot do
-///
-/// A Shadowsocks stream carries no destination name to anything on the path, so a
-/// name candidate does **not** present a name to a filter. What it changes is
-/// which address the engine dials: the engine resolves the name first, and only a
-/// resolution that yields an address different from the compiled constant can
-/// help. That is the whole mechanism — DNS address diversity, whether the
-/// difference comes from a rotated constant, multiple A records, or a DNS-based
-/// allowlist that hands out a permitted address for the allowlisted name.
-///
-/// So this list guarantees two **forms**, not two **addresses**: the comparison
-/// below is between the two strings, and a name that resolves to the compiled
-/// address is a second candidate that dials the same place. That is harmless with
-/// `url-test` (it picks whichever answers) and it is why the order matters more
-/// than the count: the address form is the one measured working on the censored
-/// network, and it must never be the one that is missing.
-///
-/// The two names are the maintenance tunnel's own, not the activation tunnel's:
-/// these strings are what mihomo prints when it chooses a member, and one engine's
-/// listener appearing under the other engine's name is exactly the kind of log
-/// that sends an operator to the wrong port.
+/// The names are the maintenance tunnel's own: they are what mihomo prints when it
+/// picks a member, and reusing the activation tunnel's would send an operator to
+/// the wrong port.
 #[must_use]
 fn maintenance_targets(ss_hub: &str, addr: &str) -> Vec<Target> {
     let mut targets = Vec::with_capacity(2);
@@ -2982,7 +2964,7 @@ mod tests {
     /// port and the config stem — because `render_config` took its port from a
     /// constant until item 9's review changed it.
     #[test]
-    fn the_maintenance_config_dials_the_free_tier_port() {
+    fn the_maintenance_branch_builds_a_document_on_the_free_tier_port() {
         // Built through the same branch `start_with` takes, not a hand-made
         // `Target`: a hand-built one kept passing against a fork of the builder
         // that never ran. `targets_for` is that branch, extracted so a keyless test
