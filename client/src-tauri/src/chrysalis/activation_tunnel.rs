@@ -1282,12 +1282,21 @@ async fn start_and_hold() -> Result<String, NoRoute> {
 ///     forever. A few attempts cover a transient local failure (cold page cache, a
 ///     slow disk); a network that refuses the bootstrap will refuse it on the fourth
 ///     as surely as on the first.
-#[must_use]
-fn refusal_to_start() -> Option<String> {
-    if maintenance_proxy().is_some() {
+///
+/// The two reads that decide whether to start are taken **under the slot lock**,
+/// not through [`maintenance_proxy`]'s `try_lock`. A contended `try_lock` reads as
+/// "cold", and this function then authorises a ~60 MB engine load that
+/// `warm_maintenance` immediately discards because the slot was in fact warm — the
+/// exact cost this refusal list exists to avoid.
+async fn refusal_to_start() -> Option<String> {
+    let (warm, draining) = {
+        let slot = maintenance_slot().lock().await;
+        (slot.is_some(), is_draining())
+    };
+    if warm {
         return Some("an engine is already warm; not starting a second".to_owned());
     }
-    if is_draining() {
+    if draining {
         return Some("a handover is draining the maintenance engine; not starting another".to_owned());
     }
     if start_attempts_exhausted() {
@@ -1317,9 +1326,11 @@ pub async fn warm_maintenance() -> bool {
     // two made a functioning engine report failure, which `maintenance_proxy_or_start`
     // reads as "the start did not happen" and logs as such. The distinction is one
     // line and was wrong in the first version of this refactor.
-    if let Some(reason) = refusal_to_start() {
+    if let Some(reason) = refusal_to_start().await {
         tracing::debug!(target: "chrysalis::activation_tunnel", "{reason}");
-        return maintenance_proxy().is_some();
+        // A route exists exactly when the slot holds one; read under the lock for
+        // the same reason `refusal_to_start` does.
+        return maintenance_slot().lock().await.is_some();
     }
 
     let Some(bootstrap) = Bootstrap::maintenance() else {
@@ -2967,6 +2978,36 @@ mod tests {
         );
     }
 
+    /// A warm engine must be recognised as warm even while another task holds the
+    /// slot, so the refusal list does not authorise a second 60 MB load.
+    ///
+    /// Fails against the `maintenance_proxy()`/`try_lock` shape, where contention
+    /// reads as "cold" and the answer falls through to a different reason.
+    #[tokio::test]
+    async fn a_warm_engine_is_warm_even_under_lock_contention() {
+        let _serialised = slot_guard().await;
+        install_fake_warm_engine().await;
+
+        let (held_tx, held_rx) = tokio::sync::oneshot::channel();
+        let holder = tokio::spawn(async move {
+            let guard = maintenance_slot().lock().await;
+            let _ = held_tx.send(());
+            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+            drop(guard);
+        });
+        held_rx.await.expect("the holder must take the slot first");
+
+        let reason = refusal_to_start()
+            .await
+            .expect("a warm slot must refuse a second start");
+        assert!(
+            reason.contains("already warm"),
+            "a contended read of a warm slot must still say 'already warm', got: {reason}"
+        );
+        holder.await.expect("holder task");
+        stop_maintenance().await;
+    }
+
     /// An exhausted start budget is a **stated** refusal, not a silent one: the
     /// reason names the budget, and `warm_maintenance` answers "no route" without
     /// attempting another start. Clock-free — the counter is the clock here.
@@ -2979,7 +3020,7 @@ mod tests {
             record_failed_start();
         }
 
-        let reason = refusal_to_start().expect("a spent budget must refuse to start");
+        let reason = refusal_to_start().await.expect("a spent budget must refuse to start");
         assert!(
             reason.contains("failed to start"),
             "the refusal must name the budget, not something else: {reason}"
