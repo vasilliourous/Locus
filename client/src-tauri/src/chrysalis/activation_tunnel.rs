@@ -277,9 +277,11 @@ impl Drop for Tunnel {
 /// the defect class this whole module was written to stop.
 #[derive(Debug, Clone)]
 pub struct Bootstrap {
-    /// The host the engine dials. The compiled address, not the hub's name — see
-    /// [`crate::chrysalis::contract::ACTIVATION_TUNNEL_ADDR`] for why a name cannot
-    /// be relied on here.
+    /// The compiled hub address. It is the first candidate the engine dials for
+    /// both tunnels — see [`crate::chrysalis::contract::ACTIVATION_TUNNEL_ADDR`] for
+    /// why a name cannot be relied on. The hub's name is added as a second
+    /// candidate when the document is built (`bootstrap_targets`,
+    /// `maintenance_targets`).
     pub server: String,
     /// The listener's port on that host.
     pub port: u16,
@@ -362,22 +364,13 @@ impl Tunnel {
         // Named per destination port so a maintenance engine and an activation
         // engine never overwrite each other's config while both are alive.
         let config = dir.join(format!("bootstrap-{destination_port}.yaml"));
-        // The activation tunnel has two candidates (the hub's name first, then the
-        // compiled address) because a DNS-filtering network can refuse the name.
-        // The maintenance tunnel has the address only: it is built from the
-        // compiled constant by construction, so there is no name to fall back
-        // from. Both are one destination listener, which is why this stays one
-        // outbound and one group — see `Target` on why that is not a widened
-        // surface.
-        let targets = if destination_port == TUNNEL_PORT {
-            let ss_hub = crate::chrysalis::contract::ss_hub().await;
-            bootstrap_targets(&ss_hub, bootstrap.server.as_str())
-        } else {
-            vec![Target {
-                name: format!("hub-{destination_port}"),
-                server: bootstrap.server.clone(),
-            }]
-        };
+        // Both tunnels dial one listener through the same pair of candidates: the
+        // compiled address (it needs no resolver) and the hub's name. The order
+        // differs because what each tunnel is for differs — see `bootstrap_targets`
+        // and `maintenance_targets`. This is still one destination and one group,
+        // so a shipped key cannot reach a second listener; see `Target`.
+        let ss_hub = crate::chrysalis::contract::ss_hub().await;
+        let targets = targets_for(destination_port, &ss_hub, bootstrap.server.as_str());
         std::fs::write(&config, render_config(port, &targets, key, destination_port)?)
             .with_context(|| format!("could not write the activation tunnel config to {}", config.display()))?;
         tracing::debug!(
@@ -387,7 +380,7 @@ impl Tunnel {
             // makes "the fallback ran and both candidates failed" distinguishable
             // in a support log from "the fallback only ever had a name".
             first = %targets.first().map(|t| t.server.as_str()).unwrap_or(""),
-            "activation tunnel bootstrap candidates"
+            "tunnel bootstrap candidates"
         );
 
         // Resolved through the same accessor every other call site uses, so the
@@ -559,13 +552,16 @@ fn development_sidecar_name(core: &str, suffix: &str) -> String {
 /// one thing the network controls: the engine must resolve `ss_hub` before it can
 /// dial anything, and a resolver that answers nothing answers nothing for the
 /// fallback either. That is the reasoning `Failure::Dns` was added for, and it is
-/// why that variant is deliberately not retryable over the tunnel today.
+/// why that variant was once excluded from the retry set (it is in the set now
+/// that an address candidate exists — see `Failure::retryable_over_tunnel`).
 ///
-/// So the outbound is built from an **ordered** set of targets — the resolved
-/// name first (it is the one an operator moving the hub can change without a
-/// release), then the compiled address
-/// ([`crate::chrysalis::contract::ACTIVATION_TUNNEL_ADDR`]) as the case that needs no
-/// resolver at all.
+/// So the outbound is built from an **ordered** set of two candidates, and the
+/// order belongs to the tunnel: the activation tunnel puts the resolved name
+/// first (it is the one an operator moving the hub can change without a release)
+/// and the compiled address second; the maintenance tunnel puts the compiled
+/// address first (the form measured working on the network it exists for) and the
+/// name second. Neither shape is reachable with one candidate alone — see
+/// [`bootstrap_targets`] and [`maintenance_targets`].
 ///
 /// # Why more than one is not "a second proxy"
 ///
@@ -573,9 +569,9 @@ fn development_sidecar_name(core: &str, suffix: &str) -> String {
 /// destination: every member of the group dials the same hub listener with the
 /// same bootstrap key, and the path filter behind it is what bounds the key. An
 /// outbound added here that named anything else would widen what a public
-/// credential reaches, which is why `the_config_carries_exactly_one_destination`
-/// asserts that every member's `server` is in this candidate list and nothing
-/// else.
+/// credential reaches, which is why
+/// `every_bootstrap_candidate_dials_the_one_listener_and_nothing_else` asserts that
+/// every member's `server` is in this candidate list and nothing else.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     /// What the engine dials: a hostname or an IP literal.
@@ -593,19 +589,84 @@ impl Target {
     }
 }
 
+/// Which candidate list an engine for `destination_port` is built from.
+///
+/// The branch `start_with` used to hold inline. It is a function so the *choice*
+/// is testable from a build that cannot start an engine: the test binary carries no
+/// key, so `start_with` returns before it renders anything, and a test that
+/// hand-built a `Target` would keep passing against a branch that never ran.
+fn targets_for(destination_port: u16, ss_hub: &str, addr: &str) -> Vec<Target> {
+    if destination_port == TUNNEL_PORT {
+        bootstrap_targets(ss_hub, addr)
+    } else {
+        maintenance_targets(ss_hub, addr)
+    }
+}
+
 /// The bootstrap targets, in the order they are tried.
 ///
 /// Pure, and taking its inputs by value, so the ordering rule is testable without
 /// a network, a config directory or an engine.
 #[must_use]
 pub fn bootstrap_targets(ss_hub: &str, addr: &str) -> Vec<Target> {
-    let mut targets = vec![Target::new(TARGET_BY_NAME, ss_hub)];
+    let mut targets = Vec::with_capacity(2);
+    // An empty name would render an outbound with `server: ""`, which the engine
+    // refuses — a config error dressed as a network failure. `ss_hub()` falls back
+    // to the compiled host so this is not reachable today; the guard keeps the
+    // builder total rather than relying on that.
+    if !ss_hub.trim().is_empty() {
+        targets.push(Target::new(TARGET_BY_NAME, ss_hub));
+    }
     // Only when it is actually a different value: a hostname duplicated under two
     // names would make the engine retry the same failed lookup, which reads in a
     // support log as "the fallback ran and also failed" when it never left the
     // first candidate.
     if !addr.trim().is_empty() && addr != ss_hub {
         targets.push(Target::new(TARGET_BY_ADDRESS, addr));
+    }
+    targets
+}
+
+/// The maintenance tunnel's targets: the compiled address first, the hub's name
+/// second.
+///
+/// # Why the order is the reverse of [`bootstrap_targets`]
+///
+/// This tunnel's reason to exist is a network that refuses the hub *by name*, and
+/// the form measured working on that network is the address (A24,
+/// `docs/operate/CLAIMS.md` §5). Keeping it first means that network — the one
+/// this route was built for — behaves exactly as it did when the document carried
+/// only the address, and it needs no resolver at all.
+///
+/// # What a name candidate can and cannot do
+///
+/// A Shadowsocks stream carries no destination name to anything on the path, so a
+/// name candidate does **not** present a name to a filter. What it changes is
+/// which address the engine dials: the engine resolves the name first, and only a
+/// resolution that yields an address different from the compiled constant can
+/// help. That is the whole mechanism — DNS address diversity, whether the
+/// difference comes from a rotated constant, multiple A records, or a DNS-based
+/// allowlist that hands out a permitted address for the allowlisted name.
+///
+/// So this list guarantees two **forms**, not two **addresses**: the comparison
+/// below is between the two strings, and a name that resolves to the compiled
+/// address is a second candidate that dials the same place. That is harmless with
+/// `url-test` (it picks whichever answers) and it is why the order matters more
+/// than the count: the address form is the one measured working on the censored
+/// network, and it must never be the one that is missing.
+///
+/// The two names are the maintenance tunnel's own, not the activation tunnel's:
+/// these strings are what mihomo prints when it chooses a member, and one engine's
+/// listener appearing under the other engine's name is exactly the kind of log
+/// that sends an operator to the wrong port.
+#[must_use]
+fn maintenance_targets(ss_hub: &str, addr: &str) -> Vec<Target> {
+    let mut targets = Vec::with_capacity(2);
+    if !addr.trim().is_empty() {
+        targets.push(Target::new(MAINTENANCE_BY_ADDRESS, addr));
+    }
+    if !ss_hub.trim().is_empty() && ss_hub != addr {
+        targets.push(Target::new(MAINTENANCE_BY_NAME, ss_hub));
     }
     targets
 }
@@ -618,6 +679,12 @@ const TARGET_BY_NAME: &str = "Activation-Tunnel";
 
 /// The proxy name of the address fallback.
 const TARGET_BY_ADDRESS: &str = "Activation-Tunnel-Direct";
+
+/// The maintenance tunnel's address candidate, as the engine log names it.
+const MAINTENANCE_BY_ADDRESS: &str = "Free-Tunnel-Address";
+
+/// The maintenance tunnel's name candidate, as the engine log names it.
+const MAINTENANCE_BY_NAME: &str = "Free-Tunnel-Name";
 
 /// The group every request is routed through.
 ///
@@ -660,23 +727,16 @@ fn render_config(forward_port: u16, targets: &[Target], key: &str, destination_p
                     [
                         ("name", serde_yaml_ng::Value::String(target.name.clone())),
                         ("type", serde_yaml_ng::Value::String("ss".into())),
-                        // The engine dials the hub's bootstrap listener at the hub's real
-                        // name. This was `127.0.0.1`, which is the loopback of **the student's
-                        // own machine** — the comment beside it claimed the engine rewrote the
-                        // address to the SS server's host, and mihomo does not do that. The
-                        // The engine dials the hub's bootstrap listener at one of the
-                        // candidates in `bootstrap_targets`, in order. This was `127.0.0.1`,
-                        // which is the loopback of **the student's own machine** — the comment
-                        // beside it claimed the engine rewrote the address to the SS server's
-                        // host, and mihomo does not do that. The outbound connects to exactly
-                        // the `server` it is given, so the tunnel could only ever have worked
-                        // against a listener running locally.
+                        // The engine dials the hub's bootstrap listener at whichever
+                        // candidate it was given. This field was `127.0.0.1` once — the
+                        // student's own loopback — under a comment claiming mihomo rewrote
+                        // it to the SS server's host. Mihomo does not: the outbound
+                        // connects to exactly this value, so the tunnel could only ever
+                        // have worked against a listener running locally.
                         //
-                        // The FIRST candidate is `contract::ss_hub()`, derived from the
-                        // resolved hub URL, so a device moved to an alias dials the bootstrap
-                        // listener at the name it can reach. The SECOND is the compiled
-                        // address, for the case the name cannot survive: a DNS-filtering
-                        // network. Both dial the same listener with the same key; see
+                        // The candidates come from `bootstrap_targets` (activation,
+                        // name first) or `maintenance_targets` (free tier, address
+                        // first). Both dial the same listener with the same key; see
                         // `Target` for why an ordered list is not a widened surface.
                         ("server", serde_yaml_ng::Value::String(target.server.clone())),
                         ("port", serde_yaml_ng::Value::Number(destination_port.into())),
@@ -1009,19 +1069,6 @@ pub(crate) fn preference_guard() -> std::sync::MutexGuard<'static, ()> {
     GUARD.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The retry decision with the transport-failure half supplied, for a test.
-///
-/// [`should_retry_over_maintenance`] takes a `&reqwest::Error`, which a test cannot
-/// construct without performing a failing request — and this rule must be testable
-/// without the network, because the condition it exists for (no engine warm yet) is
-/// exactly the one a unit test can arrange and a network test cannot. Passing the
-/// `no_status` half in directly keeps the rule itself in one place: this is the
-/// same expression, not a parallel copy.
-#[cfg(test)]
-pub(crate) fn should_retry_over_maintenance_for_tests(no_status: bool) -> bool {
-    no_status && maintenance_tunnel_available()
-}
-
 /// Clears the bounded-retry counter. **Tests only**, for the same reason
 /// [`forget_prefer_maintenance_for_tests`] exists: the state is process-wide and
 /// `cargo test` shares one process across concurrent tests.
@@ -1082,20 +1129,48 @@ pub fn maintenance_proxy() -> Option<String> {
 /// there, and this only pays the 60 MB load in the case where waiting was not an
 /// option. It cannot block the failure it is handling for longer than
 /// [`STARTUP_TIMEOUT`], and a failure to start is reported rather than swallowed.
-pub async fn maintenance_proxy_or_start() -> Option<String> {
-    if let Some(proxy) = maintenance_proxy() {
-        return Some(proxy);
-    }
+pub async fn maintenance_proxy_or_start() -> Result<String, NoRoute> {
+    // The drain flag and the slot are read under ONE lock acquisition, and
+    // `stop_maintenance_drained` sets the flag under the same lock. Read separately,
+    // a drain starting between the two reads was invisible to the second and this
+    // path handed out a proxy for an engine the drain was about to kill.
+    //
+    // Read with a wait, not through `maintenance_proxy`'s `try_lock`: a `try_lock`
+    // that loses to the microsecond another task holds the slot for a WRITE reads
+    // as "cold", and the caller then loads a 60 MB engine that `warm_maintenance`
+    // immediately discards because the slot was warm after all. That is a start
+    // this path pays for and never uses, on the machines least able to afford it.
+    //
+    // The wait is bounded by the critical sections and nothing else: no holder
+    // awaits a start or a drain while holding this lock (`warm_maintenance` starts
+    // first and locks second; `stop_maintenance_drained` sets the flag and locks
+    // first, then waits unheld). `a_reader_queues_behind_the_slot_and_is_not_starved`
+    // pins it.
+    let (draining, warm) = {
+        let slot = maintenance_slot().lock().await;
+        let draining = is_draining();
+        let warm = if draining {
+            None
+        } else {
+            slot.as_ref().map(Tunnel::proxy_address)
+        };
+        (draining, warm)
+    };
 
-    // No key means no amount of waiting will help; say so rather than spending the
-    // startup timeout discovering it.
-    if Bootstrap::maintenance().is_none() {
-        tracing::warn!(
-            target: "chrysalis::activation_tunnel",
-            "the maintenance tunnel cannot be started: this build carries no free-tier key \
-             (see build_stamp at startup), so the retry was not attempted"
-        );
-        return None;
+    match route_decision(draining, warm, Bootstrap::maintenance().is_some()) {
+        Ok(Some(proxy)) => return Ok(proxy),
+        Ok(None) => {}
+        Err(NoRoute::NoKey) => {
+            // No key means no amount of waiting will help; say so rather than
+            // spending the startup timeout discovering it.
+            tracing::warn!(
+                target: "chrysalis::activation_tunnel",
+                "the maintenance tunnel cannot be started: this build carries no free-tier key \
+                 (see build_stamp at startup), so the retry was not attempted"
+            );
+            return Err(NoRoute::NoKey);
+        }
+        Err(reason) => return Err(reason),
     }
 
     // A real hub call needs a route, and a student who has just moved networks (home
@@ -1112,14 +1187,70 @@ pub async fn maintenance_proxy_or_start() -> Option<String> {
         target: "chrysalis::activation_tunnel",
         "no maintenance engine was warm at the moment it was needed; starting one now"
     );
+    start_and_hold().await
+}
+
+/// The retry route decision, as a pure function of its three inputs.
+///
+/// `Ok(Some(proxy))` — use it. `Ok(None)` — no route yet, and a start is the right
+/// next step. `Err(_)` — no route can be formed, and the variant names why.
+///
+/// Separated for the same reason `admit` is: the states that matter — a drain, a
+/// build with a key, a warm engine — are exactly the ones a test binary cannot
+/// arrange by reading the process, so the decision takes them as values. It also
+/// puts the drain where the retry path cannot forget it, which it previously did.
+fn route_decision(draining: bool, warm: Option<String>, key_present: bool) -> Result<Option<String>, NoRoute> {
+    if draining {
+        // A handover is stopping this engine on purpose. The engine is still warm
+        // until the drain finishes, so without this arm the read above would hand a
+        // request to a listener that is about to be killed — the failure `admit`
+        // guards against on the direct path.
+        return Err(NoRoute::Draining);
+    }
+    if let Some(proxy) = warm {
+        return Ok(Some(proxy));
+    }
+    if !key_present {
+        return Err(NoRoute::NoKey);
+    }
+    Ok(None)
+}
+
+/// Starts the maintenance engine and answers with the route that exists afterwards.
+///
+/// Split from [`maintenance_proxy_or_start`] for this crate's cognitive-complexity
+/// budget, the same reason [`refusal_to_start`] was extracted. Both failure states
+/// here — the start failed, or the slot is still empty — have one answer: no route,
+/// and the caller must not send its request anywhere and call the result a tunnel
+/// failure.
+async fn start_and_hold() -> Result<String, NoRoute> {
     if !warm_maintenance().await {
         tracing::warn!(
             target: "chrysalis::activation_tunnel",
             "the maintenance engine could not be started, so the retry did not happen"
         );
-        return None;
+        return Err(NoRoute::StartFailed);
     }
-    maintenance_proxy()
+    // `warm_maintenance` answers true during a drain too (the engine is still warm,
+    // and its refusal arm answers "does a route exist"), so the flag is re-read
+    // after the await it could have changed during.
+    if is_draining() {
+        return Err(NoRoute::Draining);
+    }
+    // Read with a wait, not through `maintenance_proxy`'s `try_lock`: this caller
+    // has just awaited a start and its answer is shown to the user, so a momentary
+    // lock holder must not become "the engine could not be started".
+    //
+    // `warm_maintenance` answering true means a route exists (it returns
+    // `maintenance_proxy().is_some()` on every refusal and the start's result
+    // otherwise), so an empty slot here is a start that produced no engine — the
+    // same state as a failed start, and nothing was sent either way.
+    maintenance_slot()
+        .lock()
+        .await
+        .as_ref()
+        .map(Tunnel::proxy_address)
+        .ok_or(NoRoute::StartFailed)
 }
 
 /// Why the maintenance engine must not be started right now, if it must not.
@@ -1648,9 +1779,21 @@ pub async fn stop_maintenance() {
 /// worse. The abandoned request fails exactly as it would have under the old hard
 /// stop, so the timeout is not a new failure mode; it is the old one, bounded.
 pub async fn stop_maintenance_drained() {
-    // Refuse new work FIRST, and do it before the wait: a caller that arrives
-    // during the drain must not be handed a listener that is about to close.
-    set_draining(true);
+    // Cleared by a guard created HERE, not after the wait. Created later, a task
+    // cancelled inside the wait below would drop a future whose guard did not exist
+    // yet, and `draining` would stay set for the life of the process — every later
+    // request direct, the route silently disabled by the mechanism meant to hand it
+    // over cleanly.
+    let _clear = ClearDrainingOnDrop;
+
+    // The flag is set while HOLDING the slot lock, so a reader that takes the lock
+    // and reads the flag cannot interleave between "not draining" and "draining" —
+    // `maintenance_proxy_or_start` reads both under one acquisition for exactly
+    // this. Held only for the two stores; the wait below is unheld.
+    {
+        let _slot = maintenance_slot().lock().await;
+        set_draining(true);
+    }
 
     let deadline = Instant::now() + DRAIN_TIMEOUT;
     while in_flight_count() > 0 && Instant::now() < deadline {
@@ -1667,15 +1810,6 @@ pub async fn stop_maintenance_drained() {
             DRAIN_TIMEOUT.as_secs()
         );
     }
-
-    // The flag is cleared by a guard, not a trailing statement: a panic anywhere
-    // above (a poisoned lock, a task cancelled mid-await) would otherwise leave
-    // `draining` set forever, and every later request would take the direct route
-    // for the life of the process — the route silently disabled by the mechanism
-    // meant to hand it over cleanly. That is the same class of failure as the
-    // one-failure latch this work already removed, and it must not be reintroduced
-    // one level down.
-    let _clear = ClearDrainingOnDrop;
 
     let mut slot = maintenance_slot().lock().await;
     *slot = None;
@@ -1782,6 +1916,66 @@ pub async fn hub_client_for(hub: &str, timeout: crate::chrysalis::hub::Timeout) 
     crate::chrysalis::hub::client_with_proxy(hub, timeout, proxy).await
 }
 
+/// Why no route through the free tunnel could be formed.
+///
+/// Every variant is a **state**, not a failure: nothing was sent, so nothing can
+/// have been blocked. The user-facing sentence is a method on the variant rather
+/// than a branch at each call site, which is what makes it impossible for a path
+/// that formed no route to describe one that was tried and failed. That defect
+/// shipped once (a silent fallback to a DIRECT client whose failure was reported
+/// as the tunnel's) and the message is now derived from the outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoRoute {
+    /// This build carries no free-tier key, so no engine can be started.
+    NoKey,
+    /// A handover is draining the engine; it is about to be stopped on purpose.
+    Draining,
+    /// A start was attempted and did not produce a running engine.
+    StartFailed,
+    /// The engine was warm but its proxy handle could not be turned into a proxy.
+    ProxyUnusable,
+}
+
+impl NoRoute {
+    /// The sentence a user-facing error carries for this state.
+    ///
+    /// Takes the failure classification of the attempt that preceded it. That
+    /// attempt is not necessarily direct: `hub_client_for` uses a warm engine when
+    /// the session prefers the route, which is the normal state on the network this
+    /// module exists for. So the sentence says "the first attempt" and never names
+    /// a route that may not have been used — naming it was the defect one layer up.
+    #[must_use]
+    pub fn sentence(self, hub: &str, failure: crate::chrysalis::hub::Failure) -> String {
+        format!(
+            "the hub could not be reached on the first attempt ({failure:?}). {}",
+            self.detail(hub)
+        )
+    }
+
+    /// The part of the message that is about this state alone.
+    ///
+    /// Used on its own by a caller whose error text already describes the failed
+    /// attempt, so the two halves are not said twice.
+    #[must_use]
+    pub fn detail(self, hub: &str) -> String {
+        match self {
+            Self::NoKey => format!(
+                "This build carries no free-tier key, so the free tunnel was not available. \
+                 This is very likely your network refusing {hub}."
+            ),
+            Self::Draining => "A handover is replacing the free tunnel with the plan tunnel, \
+                 so the second route was not tried."
+                .to_owned(),
+            Self::StartFailed => "The free tunnel could not be started, so the second route was \
+                 not tried; that is not evidence that your network blocks it."
+                .to_owned(),
+            Self::ProxyUnusable => "The free tunnel's proxy handle could not be used, so the \
+                 second route was not tried."
+                .to_owned(),
+        }
+    }
+}
+
 /// The same client, but **starts a maintenance engine if none is warm.**
 ///
 /// The retry path's constructor, and the reason it is a separate function rather
@@ -1789,25 +1983,45 @@ pub async fn hub_client_for(hub: &str, timeout: crate::chrysalis::hub::Timeout) 
 /// load on a network that does not need it, and the retry has already established
 /// that it does. Keeping them apart makes that asymmetry visible at the call site
 /// instead of hidden in a boolean.
+///
+/// # `Err(NoRoute)` means NO ROUTE, and no request was made
+///
+/// This used to return a client unconditionally and fall back to a direct one
+/// when no proxy could be formed. Every caller then sent its retry direct and,
+/// on failure, reported the maintenance tunnel as tried-and-failed — which is
+/// how a build with no free-tier key, or an engine that failed to start, came
+/// out of the client as "your network is blocking both". A route that was never
+/// formed cannot have been blocked, and the caller is the only place that knows
+/// what to say instead.
 pub async fn hub_client_for_retry(
     hub: &str,
     timeout: crate::chrysalis::hub::Timeout,
-) -> crate::chrysalis::hub::HubClient {
-    let proxy = match maintenance_proxy_or_start().await {
-        Some(url) => match reqwest::Proxy::all(&url) {
-            Ok(proxy) => Some(proxy),
-            Err(error) => {
-                tracing::warn!(
-                    target: "chrysalis::activation_tunnel",
-                    "the maintenance proxy URL could not be used ({error:#}); using direct"
-                );
-                None
-            }
-        },
-        None => None,
+) -> Result<crate::chrysalis::hub::HubClient, NoRoute> {
+    let proxy = maintenance_proxy_or_start().await?;
+    let proxy = match reqwest::Proxy::all(&proxy) {
+        Ok(proxy) => proxy,
+        Err(error) => {
+            tracing::warn!(
+                target: "chrysalis::activation_tunnel",
+                "the maintenance proxy URL could not be used ({error:#}); no retry was made"
+            );
+            return Err(NoRoute::ProxyUnusable);
+        }
     };
 
-    crate::chrysalis::hub::client_with_proxy(hub, timeout, proxy).await
+    // `try_`, not `client_with_proxy`: that function falls back to a DIRECT client
+    // when the proxied one cannot be built, so `Ok(..)` here would mean "a route
+    // exists" for a client that dials nothing of the sort — the exact confusion
+    // this return type was introduced to remove.
+    crate::chrysalis::hub::try_client_with_proxy(hub, timeout, proxy)
+        .await
+        .map_err(|error| {
+            tracing::warn!(
+                target: "chrysalis::activation_tunnel",
+                "the maintenance client could not be built ({error:#}); no retry was made"
+            );
+            NoRoute::ProxyUnusable
+        })
 }
 
 /// The warm maintenance proxy, whenever the route should be used for a hub call.
@@ -1899,6 +2113,18 @@ fn admit(prefer: bool, warm: Option<String>, draining: bool) -> Option<String> {
 /// stream, which arrives as a decode error rather than a reset, so
 /// [`crate::chrysalis::hub::Failure::classify`] would report `Transport` and the older
 /// tunnel retry never fires on the network this exists for.
+/// Whether a call that produced no HTTP status is retried over the free tunnel.
+///
+/// Both inputs are facts the caller or the build already knows, so the rule can be
+/// exercised for a **key-present** build in a test binary that has no key — the
+/// test supplies the fact instead of reading it. `should_retry_over_maintenance`
+/// supplies the two halves from the error and the build, and is the only caller
+/// outside tests.
+#[must_use]
+pub const fn retry_decision(no_status: bool, key_present: bool) -> bool {
+    no_status && key_present
+}
+
 pub fn should_retry_over_maintenance(error: &reqwest::Error) -> bool {
     // Deliberately NOT `maintenance_proxy().is_some()` any more (2026-11-19).
     //
@@ -1911,7 +2137,7 @@ pub fn should_retry_over_maintenance(error: &reqwest::Error) -> bool {
     //
     // A build with no key still answers false, which is right: no retry, and the
     // startup stamp is what explains why.
-    error.status().is_none() && maintenance_tunnel_available()
+    retry_decision(error.status().is_none(), maintenance_tunnel_available())
 }
 
 /// Records the outcome and answers whether this failure should be retried over
@@ -2206,6 +2432,127 @@ mod tests {
         // An empty build-time value degrades to name-only, which is the pre-fix
         // behaviour and must be possible without producing a nonsense outbound.
         assert_eq!(bootstrap_targets("hub.example.org", "").len(), 1);
+    }
+
+    /// The maintenance tunnel dials the hub through the same pair of candidates as
+    /// the activation tunnel, in the order its own job requires: the compiled
+    /// address first, the hub's name second.
+    ///
+    /// **Why the name is there at all.** The maintenance document carried the
+    /// address alone, described in source as its only possible form. That serves a
+    /// network which refuses the hub by name and cannot serve the inverse — one
+    /// that permits an allowlisted name and refuses a bare address — where the
+    /// activation tunnel (which has carried the name since 2026-11-09) worked and
+    /// the free tunnel had nothing to dial.
+    ///
+    /// **Shown failing:** with the pre-fix `start_with` branch, which built one
+    /// `Target` from the address, the first assertion has one element.
+    #[test]
+    fn the_maintenance_tunnel_carries_the_hub_name_after_the_address() {
+        let targets = maintenance_targets("hub.example.org", "203.0.113.7");
+        assert_eq!(targets.len(), 2, "the address and the name are both candidates");
+        assert_eq!(
+            targets[0].server, "203.0.113.7",
+            "the address stays first: it is the form measured working on the network this tunnel exists for, and it needs no resolver"
+        );
+        assert_eq!(
+            targets[1].server, "hub.example.org",
+            "a network that permits allowlisted names and refuses bare addresses has no other form to dial"
+        );
+
+        // One value under two names would make the engine retry the same failed
+        // destination, which reads in a log as "the fallback ran and also failed".
+        assert_eq!(maintenance_targets("203.0.113.7", "203.0.113.7").len(), 1);
+        assert_eq!(maintenance_targets("hub.example.org", "").len(), 1);
+
+        let yaml = render_config(17999, &targets, "AAAA", FREE_TIER_PORT).expect("render");
+        let parsed: serde_yaml_ng::Value = serde_yaml_ng::from_str(&yaml).expect("parse");
+        let proxies = parsed["proxies"].as_sequence().expect("proxies");
+        assert_eq!(proxies.len(), 2, "one outbound per candidate, so both can be tested");
+        for proxy in proxies {
+            assert_eq!(
+                proxy["port"].as_u64(),
+                Some(u64::from(FREE_TIER_PORT)),
+                "both candidates must dial the free-tier listener, not the activation one"
+            );
+            assert_eq!(
+                proxy["password"].as_str(),
+                Some("AAAA"),
+                "same credential, one listener"
+            );
+        }
+        let group = &parsed["proxy-groups"][0];
+        assert_eq!(
+            group["type"].as_str(),
+            Some("url-test"),
+            "a `select` group would stay on the address forever and the second candidate would be dead weight; url-test was measured to move off a failing first member"
+        );
+        assert_eq!(
+            group["proxies"].as_sequence().map(|members| members.len()),
+            Some(2),
+            "every candidate must be usable by the group"
+        );
+    }
+
+    /// The two-candidate maintenance document must be accepted by the ENGINE, not
+    /// just by this crate's parser.
+    ///
+    /// A config can pass every assertion here and still be refused by mihomo —
+    /// the group/member name loop is the trap this repository has already paid
+    /// for — so the generated maintenance document is handed to the real sidecar.
+    /// Skipped only when the sidecar is absent, and a missing sidecar is a failure
+    /// where `CHRYSALIS_REQUIRE_LIVE_ENGINE` is set.
+    #[test]
+    fn the_two_candidate_maintenance_document_is_accepted_by_the_engine() {
+        let targets = maintenance_targets("hub.example.org", "203.0.113.7");
+        // A REAL SS2022 key: the engine decodes the password before it looks at
+        // anything else, so a human-readable fixture is refused for being illegal
+        // base64 rather than for the thing under test.
+        let yaml = render_config(
+            17999,
+            &targets,
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            FREE_TIER_PORT,
+        )
+        .expect("render");
+
+        let dir = std::env::temp_dir().join(format!("chrysalis-maintenance-cfg-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("config.yaml");
+        std::fs::write(&path, yaml.as_bytes()).expect("write the generated config");
+
+        let exe = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("sidecar")
+            .join("verge-mihomo-x86_64-unknown-linux-gnu");
+        if !exe.is_file() {
+            if std::env::var_os("CHRYSALIS_REQUIRE_LIVE_ENGINE").is_some() {
+                panic!(
+                    "SKIP was requested to be a failure (CHRYSALIS_REQUIRE_LIVE_ENGINE is set): the engine sidecar is not present at {}",
+                    exe.display()
+                );
+            }
+            eprintln!("SKIP: the engine sidecar is not present at {}", exe.display());
+            return;
+        }
+
+        let output = std::process::Command::new(&exe)
+            .arg("-t")
+            .arg("-d")
+            .arg(&dir)
+            .arg("-f")
+            .arg(&path)
+            .output()
+            .expect("run the engine's config test");
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            output.status.success(),
+            "the engine refused the two-candidate maintenance document:\n{text}\n--- document ---\n{yaml}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2559,28 +2906,77 @@ mod tests {
     /// constant until item 9's review changed it.
     #[test]
     fn the_maintenance_config_dials_the_free_tier_port() {
-        let bootstrap = Bootstrap {
-            server: crate::chrysalis::contract::activation_tunnel_addr().to_owned(),
-            port: FREE_TIER_PORT,
-            key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_owned(),
-        };
-        let target = Target {
-            name: "hub-8443".to_owned(),
-            server: bootstrap.server.clone(),
-        };
-        let yaml = render_config(17999, &[target], &bootstrap.key, bootstrap.port).expect("render");
+        // Built through the same branch `start_with` takes, not a hand-made
+        // `Target`: a hand-built one kept passing against a fork of the builder
+        // that never ran. `targets_for` is that branch, extracted so a keyless test
+        // binary can reach it.
+        let addr = crate::chrysalis::contract::activation_tunnel_addr();
+        let targets = targets_for(FREE_TIER_PORT, "hub.example.org", addr);
+        assert_eq!(
+            targets.first().map(|t| t.server.as_str()),
+            Some(addr),
+            "the free tunnel must dial the address first"
+        );
+        assert_eq!(
+            targets.get(1).map(|t| t.server.as_str()),
+            Some("hub.example.org"),
+            "and must carry the name as the second form"
+        );
+        assert_eq!(
+            targets_for(TUNNEL_PORT, "hub.example.org", addr)
+                .first()
+                .map(|t| t.server.as_str()),
+            Some("hub.example.org"),
+            "the activation tunnel keeps the name first; the two branches must not swap"
+        );
+        let yaml = render_config(
+            17999,
+            &targets,
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            FREE_TIER_PORT,
+        )
+        .expect("render");
         let parsed: serde_yaml_ng::Value = serde_yaml_ng::from_str(&yaml).expect("parse");
 
-        assert_eq!(
-            parsed["proxies"][0]["port"].as_u64(),
-            Some(u64::from(FREE_TIER_PORT)),
-            "the maintenance outbound must dial the free-tier port, not the activation port"
-        );
+        let proxies = parsed["proxies"].as_sequence().expect("proxies");
+        assert_eq!(proxies.len(), targets.len(), "the builder's list reached the document");
+        for proxy in proxies {
+            assert_eq!(
+                proxy["port"].as_u64(),
+                Some(u64::from(FREE_TIER_PORT)),
+                "every maintenance candidate must dial the free-tier port, not the activation port"
+            );
+        }
         assert_eq!(FREE_TIER_PORT, 8443, "server/modules/02-shadowsocks.sh:279");
         assert_ne!(
             FREE_TIER_PORT, TUNNEL_PORT,
             "the two tunnels must not collide on one listener"
         );
+    }
+
+    /// An exhausted start budget is a **stated** refusal, not a silent one: the
+    /// reason names the budget, and `warm_maintenance` answers "no route" without
+    /// attempting another start. Clock-free — the counter is the clock here.
+    #[tokio::test]
+    async fn an_exhausted_start_budget_is_a_stated_refusal() {
+        let _serialised = slot_guard().await;
+        stop_maintenance().await;
+        clear_failed_starts();
+        for _ in 0..MAINTENANCE_START_ATTEMPTS {
+            record_failed_start();
+        }
+
+        let reason = refusal_to_start().expect("a spent budget must refuse to start");
+        assert!(
+            reason.contains("failed to start"),
+            "the refusal must name the budget, not something else: {reason}"
+        );
+        assert!(
+            !warm_maintenance().await,
+            "no route exists once the budget is spent; a retry must be told, not sent direct"
+        );
+
+        clear_failed_starts();
     }
 
     #[tokio::test]
@@ -2607,6 +3003,269 @@ mod tests {
             None,
             "no maintenance engine is running, so the routing rule must see a cold slot"
         );
+    }
+
+    /// A retry that could not form a route must say so, not hand back a direct
+    /// client whose failure its caller will report as the free tunnel's.
+    ///
+    /// Hermetic by construction in a build with no free-tier key: no route can
+    /// exist, so `maintenance_proxy_or_start` returns without spawning anything.
+    /// A keyed build would load the engine here, so the property is asserted only
+    /// where it can be arranged — the same shape the engine-start tests use.
+    #[tokio::test]
+    async fn a_retry_with_no_maintenance_route_returns_no_client() {
+        if maintenance_tunnel_available() {
+            return;
+        }
+        let _serialised = slot_guard().await;
+        stop_maintenance().await;
+        let outcome = hub_client_for_retry("https://hub.example.org", crate::chrysalis::hub::Timeout::Activation).await;
+        assert_eq!(
+            outcome.err(),
+            Some(NoRoute::NoKey),
+            "no free-tier key means no route, and the reason must reach the caller so it cannot \
+             report a tunnel it never tried as the thing that failed"
+        );
+    }
+
+    /// The routing decisions, as one table.
+    ///
+    /// Every row is a state the client can be in and the column is what it must
+    /// choose. They are here together because they were once decided in different
+    /// places, and the defect this round removed came from one of them being
+    /// special-cased away from the others: a retry that was never made was
+    /// reported as one that failed.
+    #[test]
+    fn the_routing_decision_table_is_what_the_code_implements() {
+        // ── Does a call that produced no HTTP status get retried? ────────────
+        // (label, no HTTP status at all, key compiled in, retried)
+        let retry_rows = [
+            ("nothing answered, key compiled in", true, true, true),
+            ("nothing answered, no key", true, false, false),
+            ("the hub answered with a status, key compiled in", false, true, false),
+            ("the hub answered with a status, no key", false, false, false),
+        ];
+        for (label, no_status, key_present, want) in retry_rows {
+            assert_eq!(retry_decision(no_status, key_present), want, "retry decision: {label}");
+        }
+
+        // ── Which client does the RETRY path use? ────────────────────────────
+        // (label, draining, warm proxy, key compiled in, decision)
+        type RouteRow<'a> = (&'a str, bool, Option<&'a str>, bool, Result<Option<&'a str>, NoRoute>);
+        let route_rows: [RouteRow<'_>; 4] = [
+            (
+                "warm, not draining",
+                false,
+                Some("socks5h://127.0.0.1:1"),
+                true,
+                Ok(Some("socks5h://127.0.0.1:1")),
+            ),
+            (
+                "draining and warm",
+                true,
+                Some("socks5h://127.0.0.1:1"),
+                true,
+                Err(NoRoute::Draining),
+            ),
+            ("cold with a key: start one", false, None, true, Ok(None)),
+            ("cold without a key", false, None, false, Err(NoRoute::NoKey)),
+        ];
+        for (label, draining, warm, key, want) in route_rows {
+            let got = route_decision(draining, warm.map(str::to_owned), key);
+            match (want, got) {
+                (Ok(Some(w)), Ok(Some(g))) => assert_eq!(g, w, "retry route: {label}"),
+                (Ok(None), Ok(None)) => {}
+                (Err(w), Err(g)) => assert_eq!(g, w, "retry route: {label}"),
+                (want, got) => panic!("retry route: {label}: wanted {want:?}, got {got:?}"),
+            }
+        }
+
+        // ── Which route does a DIRECT call take? (`admit`'s gate) ────────────
+        // (label, session prefers maintenance, warm proxy, draining, proxy or None)
+        let admit_rows = [
+            (
+                "prefers maintenance, warm",
+                true,
+                Some("socks5h://127.0.0.1:1"),
+                false,
+                Some("socks5h://127.0.0.1:1"),
+            ),
+            ("prefers maintenance, cold", true, None, false, None),
+            (
+                "direct preferred, warm",
+                false,
+                Some("socks5h://127.0.0.1:1"),
+                false,
+                Some("socks5h://127.0.0.1:1"),
+            ),
+            ("direct preferred, cold", false, None, false, None),
+            (
+                "prefers maintenance, warm, draining",
+                true,
+                Some("socks5h://127.0.0.1:1"),
+                true,
+                None,
+            ),
+            (
+                "direct preferred, warm, draining",
+                false,
+                Some("socks5h://127.0.0.1:1"),
+                true,
+                None,
+            ),
+        ];
+        for (label, prefer, warm, draining, want) in admit_rows {
+            let got = admit(prefer, warm.map(str::to_owned), draining);
+            assert_eq!(got.as_deref(), want, "direct route: {label}");
+        }
+
+        // ── Which target form does each tunnel dial? ─────────────────────────
+        //
+        // The invariant in the last column is C-4b: a host that has BOTH a name
+        // and a different address must never come out as one candidate, because a
+        // one-candidate list is the pre-fix document that had no second form to
+        // dial at all.
+        let target_rows: [(&str, &str, Vec<&str>, Vec<&str>); 5] = [
+            (
+                "hub.example.org",
+                "203.0.113.7",
+                vec!["hub.example.org", "203.0.113.7"],
+                vec!["203.0.113.7", "hub.example.org"],
+            ),
+            (
+                "hub.example.org",
+                "2001:db8::1",
+                vec!["hub.example.org", "2001:db8::1"],
+                vec!["2001:db8::1", "hub.example.org"],
+            ),
+            ("203.0.113.7", "203.0.113.7", vec!["203.0.113.7"], vec!["203.0.113.7"]),
+            ("hub.example.org", "", vec!["hub.example.org"], vec!["hub.example.org"]),
+            ("", "203.0.113.7", vec!["203.0.113.7"], vec!["203.0.113.7"]),
+        ];
+        for (name, addr, activation, maintenance) in target_rows {
+            let got: Vec<String> = bootstrap_targets(name, addr).into_iter().map(|t| t.server).collect();
+            assert_eq!(got, activation, "activation targets for ({name:?}, {addr:?})");
+            let got: Vec<String> = maintenance_targets(name, addr).into_iter().map(|t| t.server).collect();
+            assert_eq!(got, maintenance, "maintenance targets for ({name:?}, {addr:?})");
+
+            let both_forms = !name.trim().is_empty() && !addr.trim().is_empty() && name != addr;
+            assert_eq!(
+                got.len() == 2,
+                both_forms,
+                "two candidates exactly when there are two distinct forms: ({name:?}, {addr:?})"
+            );
+        }
+    }
+
+    /// The second maintenance candidate is a **name**, so the engine must resolve
+    /// it — which is the only way a second candidate can reach a different address
+    /// than the compiled constant.
+    ///
+    /// This is the property this crate owns. What that name actually resolves to is
+    /// decided by the engine's resolver at runtime and is not observable from a
+    /// unit test, which is why the DNS half is **UNPROVABLE HERE** and carried by
+    /// F1 in `MAINTENANCE-TUNNEL.md` §8.3 rather than by a test here.
+    ///
+    /// Fails if the name candidate is dropped: the list is then address-only, so
+    /// the assertion on the second element has nothing to read.
+    #[test]
+    fn the_second_maintenance_candidate_is_a_name_the_engine_must_resolve() {
+        let addr = "203.0.113.7";
+        let targets = maintenance_targets("hub.example.org", addr);
+        let second = targets
+            .get(1)
+            .expect("a second candidate must exist beside the address");
+        assert!(
+            second.server.parse::<std::net::IpAddr>().is_err(),
+            "the second candidate must be a NAME (got {:?}); an address there could not \
+             resolve to anything but itself, so it would add no second destination",
+            second.server
+        );
+        assert_ne!(second.server, addr);
+        assert_eq!(targets[0].server, addr, "the address form stays first");
+    }
+
+    /// The retry constructor must never be able to hand back a **direct** client.
+    ///
+    /// This is a source assertion, not a behavioural one, and deliberately so:
+    /// `client_with_proxy` falls back to the ordinary client when the proxied one
+    /// cannot be built, so calling it here would make `Ok(..)` mean "a route
+    /// exists" for a client that dials nothing of the sort. That failure needs a
+    /// `reqwest` builder error to observe, which no test can induce — so the
+    /// property is stated where it is decided.
+    ///
+    /// **Shown failing:** replace `try_client_with_proxy` with
+    /// `client_with_proxy` in `hub_client_for_retry` and this fails.
+    #[test]
+    fn the_retry_constructor_cannot_build_a_direct_client() {
+        let source = include_str!("activation_tunnel.rs");
+        let body = source
+            .split("pub async fn hub_client_for_retry(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("the retry constructor must exist");
+        assert!(
+            body.contains("try_client_with_proxy"),
+            "the retry must use the fallible builder, or `Ok` no longer means a route exists"
+        );
+        assert!(
+            // The fully-qualified form: `try_client_with_proxy(` contains the shorter
+            // string as a substring, and a guard that matched it would always fire.
+            !body.contains("hub::client_with_proxy("),
+            "`client_with_proxy` falls back to a DIRECT client on failure; using it here \
+             re-creates the defect this return type was introduced to remove"
+        );
+    }
+
+    /// The retry's slot read is a bounded wait — not a `try_lock`, and not an
+    /// unbounded one.
+    ///
+    /// Both directions are defects this pins against: `try_lock` reported "cold"
+    /// while another task held the slot (so the caller started an engine it did not
+    /// need, and `warm_maintenance` then discarded it), and a wait that outlived
+    /// the holder would mean some holder awaits inside the lock — which no holder
+    /// does (`warm_maintenance` starts first and locks second;
+    /// `stop_maintenance_drained` waits first and locks last).
+    #[tokio::test]
+    async fn a_reader_queues_behind_the_slot_and_is_not_starved() {
+        // A keyed build would start a 60 MB engine here, so the property is
+        // asserted only where it can be arranged — the same shape the other
+        // engine-start tests use.
+        if maintenance_tunnel_available() {
+            return;
+        }
+        let _serialised = slot_guard().await;
+        stop_maintenance().await;
+
+        let (acquired_tx, acquired_rx) = tokio::sync::oneshot::channel();
+        let holder = tokio::spawn(async move {
+            let guard = maintenance_slot().lock().await;
+            let _ = acquired_tx.send(());
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            drop(guard);
+        });
+        acquired_rx.await.expect("the holder must acquire the slot first");
+
+        let started = Instant::now();
+        let outcome = maintenance_proxy_or_start().await;
+        let waited = started.elapsed();
+
+        assert_eq!(
+            outcome.err(),
+            Some(NoRoute::NoKey),
+            "a cold slot in a build with no key is `NoKey`, and that fact must reach the caller"
+        );
+        assert!(
+            waited >= std::time::Duration::from_millis(100),
+            "the reader must have waited for the holder ({waited:?}) — a `try_lock` would \
+             have returned `None` here without taking it"
+        );
+        assert!(
+            waited < std::time::Duration::from_secs(2),
+            "the wait must end with the holder's critical section ({waited:?}); a holder \
+             that awaited inside the lock would make this unbounded"
+        );
+        holder.await.expect("holder task");
     }
 
     /// The preference starts false and is what makes the rule take the direct
@@ -2683,13 +3342,13 @@ mod tests {
         // startup stamp explains.
         if maintenance_tunnel_available() {
             assert!(
-                should_retry_over_maintenance_for_tests(true),
+                retry_decision(true, maintenance_tunnel_available()),
                 "a transport failure must be retryable even with no engine warm, or a cold \
                  launch can never use the only transport a censored network allows"
             );
         } else {
             assert!(
-                !should_retry_over_maintenance_for_tests(true),
+                !retry_decision(true, maintenance_tunnel_available()),
                 "a build with no free-tier key must not promise a retry it cannot perform"
             );
         }
@@ -3115,8 +3774,13 @@ mod tests {
     /// Without the reset the cap means "three failures EVER", so a student who
     /// reconnects a few times across a session would find the route refused while
     /// it was working perfectly — the same mistake the old one-failure latch made.
-    #[test]
-    fn a_successful_start_clears_the_attempt_budget() {
+    #[tokio::test]
+    async fn a_successful_start_clears_the_attempt_budget() {
+        // The counter is process-wide and three tests mutate it. `slot_guard` is the
+        // one lock every test that touches the maintenance slot state takes; without
+        // it these interleave and one sees another's count. That is a real flake,
+        // not a theoretical one — it was observed once before this lock was added.
+        let _serialised = slot_guard().await;
         clear_failed_starts();
         for _ in 0..MAINTENANCE_START_ATTEMPTS {
             record_failed_start();
@@ -3134,8 +3798,9 @@ mod tests {
     }
 
     /// The budget must actually be reached — a guard that can never trip is not a cap.
-    #[test]
-    fn the_start_budget_is_reachable_and_bounded() {
+    #[tokio::test]
+    async fn the_start_budget_is_reachable_and_bounded() {
+        let _serialised = slot_guard().await;
         clear_failed_starts();
         assert!(!start_attempts_exhausted());
         for expected in 1..MAINTENANCE_START_ATTEMPTS {

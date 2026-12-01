@@ -53,6 +53,6 @@ mod roots;
 
 pub use client::{
     Diagnosis, Failure, HubClient, Redirects, Timeout, client, client_refusing_redirects, client_with_proxy, diagnose,
-    ensure_hub_url,
+    ensure_hub_url, try_client_with_proxy,
 };
 pub use roots::RootStore;

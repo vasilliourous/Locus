@@ -10,12 +10,32 @@ verified-against: client/src-tauri/src/chrysalis/activation_tunnel.rs, client/sr
                   client/src-tauri/build.rs
 ```
 
+```
+evidence tiers used in this file
+  RESOLVED      reproduced or measured from this checkout, with the test or command named
+  DE-RISKED     covered by a simulation; explicitly NOT evidence about a real appliance
+  PROVISIONAL   reasoned from the code; no test
+  UNPROVABLE    cannot be tested from a checkout; see §8.3 for the measurement that would settle it
+```
+
 ## 1. What it is
 
 A shadowsocks connection to the hub's **free tier** (`:8443`, `ECO_PASS`), dialled
-directly to the hub's address with credentials compiled into the binary. It needs
-no discovery handshake and no hub round-trip to form, which is the whole point: it
-is the one route available to a device that cannot reach the hub's name.
+with credentials compiled into the binary. It needs no discovery handshake and no
+hub round-trip to form, which is the whole point: it is the one route available to
+a device that cannot reach the hub's name.
+
+The generated document carries two candidates for the same listener: the hub's
+compiled address first, and the hub's name second. The address comes first because
+that is the form measured working on the network this route exists for (§2) and it
+needs no resolver. The name is a second **form**, not a second presentation: a
+Shadowsocks stream carries no destination name on the wire, so the only thing a
+name candidate changes is which address the engine dials — whatever the name
+resolves to. It helps exactly when that resolution differs from the compiled
+constant (a rotated constant, several A records, or a DNS-based allowlist that
+hands out a permitted address for the allowlisted name) and is dead weight when it
+does not. `url-test` moves off a failing first member; see §8.1 for the evidence
+this rests on and what is unproven.
 
 Split scope: it carries **this process's hub-bound traffic only** — activation,
 heartbeat, the session probe, the update download, and the plan tunnel's own
@@ -116,6 +136,28 @@ moment it succeeds), and `config/runtime.rs:65-68` strips every `dialer-proxy`
 when the profile is enhanced, so the emitted chain never survives to the engine
 anyway. Substitution is one field and has neither problem.
 
+**What substitution can and cannot break.** Two separate things are usually
+conflated here, so they are stated separately.
+
+*The argument.* The plan outbound is `ss`: an AEAD stream that presents no
+destination name to anything on the path. Substituting the address therefore
+cannot remove a name an SNI filter would otherwise have matched, because no name
+was on the wire in either case. This is reasoned from the transport, not from a
+network measurement, and it is the reason the substitution is kept: what it
+reliably removes is the DNS lookup, the one remedy a DNS-filtered network has.
+**Tier: PROVISIONAL** (reasoned from the code; the wire measurement below is
+consistent with it but cannot test an SNI filter).
+
+*The measurement, and what it does not show.* Three plan documents differing only
+in the outbound's `server` — the hub's name, the same address, and a name that
+does not resolve — were carried to a **loopback** SS2022 listener with the
+vendored engine: name `200`, address `200`, unresolvable name `502`. That shows
+the engine treats the two forms identically when the name resolves, and fails
+only when it cannot resolve. It says nothing about a filtering appliance, because
+no filter was present. **Tier: DE-RISKED**, explicitly not evidence about a real
+network. What would test the SNI question on the network is a name-form plan run
+from it (Falsification register F2).
+
 ## 6. Operating it
 
 **The key.** `CHRYSALIS_FREE_TIER_KEY` is the hub's `ECO_PASS` from
@@ -148,6 +190,18 @@ build simply has no maintenance tunnel.
 [plan] server=<ip> (prefer_maintenance)  (or: <domain> (default))
 ```
 
+A route that could not be **formed** is logged as exactly that, and is never
+reported as a route that failed:
+
+```
+no maintenance route could be formed; <the call> was not retried through it
+```
+
+The probe has its own sentence for the same state: *"The free tunnel could not be
+started, so the second route was not tried; that is not evidence that your network
+blocks it."* Before 2026-12-01 the client sent that retry direct and reported the
+result as "the free tunnel failed too", which named a test it had not run.
+
 `err=None` means the retry also produced no HTTP status; a status there means the
 hub answered and the route works but the call did not.
 
@@ -162,13 +216,17 @@ diagnostic — the same condition, on the same network, as `[hub] retry via
 maintenance ok` above. It is logged only on the tunnel path, so its presence is
 proof the second route was needed and worked.
 
-The probe's failures are written to be told apart, because "both blocked" and
-"this build has no tunnel" are different answers and an operator chasing the
-first would be wrong:
+The probe's failures are written to be told apart, because "both blocked",
+"this build has no tunnel" and "the tunnel was not tried" are three different
+answers and an operator chasing the wrong one is how a client defect becomes a
+network report. The sentences below are `NoRoute::sentence`'s exact arms:
 
 | Text | Means |
 |---|---|
-| "this build carries no free-tier key, so the free tunnel was not available. This is very likely your network refusing `<hub>`" | the build has no `CHRYSALIS_FREE_TIER_KEY`; the network is a guess, not a finding |
+| "This build carries no free-tier key, so the free tunnel was not available. This is very likely your network refusing `<hub>`" | the build has no `CHRYSALIS_FREE_TIER_KEY`; the network is a guess, not a finding |
+| "The free tunnel could not be started, so the second route was not tried; that is not evidence that your network blocks it." | a start was attempted and produced no engine — the tunnel was **not** tried |
+| "A handover is replacing the free tunnel with the plan tunnel, so the second route was not tried." | a drain was in progress; the engine was deliberately not used |
+| "The free tunnel's proxy handle could not be used, so the second route was not tried." | the proxy URL was rejected before any request |
 | "Your network is blocking both" | both routes were actually tried and neither answered |
 
 ## 7. Known limitations
@@ -211,6 +269,121 @@ for the maintenance engine, then `[hub] direct failed (no status), switching to
 maintenance`. Absent the first, the build or the warm path is at fault; absent
 the second, the switch rule is. Both are logged already — nothing new needs
 building to find out which.
+
+### 8.1 The free tunnel now carries the hub's name as a second candidate (2026-12-01)
+
+The document used to carry the compiled address alone, and the source said so as a
+property of its construction. That left the free tunnel with one **form** where the
+activation tunnel — which has carried the name since 2026-11-09 — had two.
+
+**What the second candidate is for, stated once.** Not "presenting a name to the
+filter" — a Shadowsocks stream presents none. A name candidate matters only when
+resolving it yields an address different from the compiled constant: a rotated
+constant, several A records, or a DNS-based allowlist that permits the address it
+hands out for an allowlisted name and refuses a bare address it did not. That is
+DNS address diversity, and it is the only mechanism by which the second form can
+help. Where the name resolves to the compiled address, the second candidate dials
+the same place and is simply redundant.
+
+**What was measured.** Locally, with the vendored engine. The two documents were
+rendered by `render_config` with the real builder's candidate list, differing only
+in that list, and each handed to `verge-mihomo` against a loopback SS2022 listener
+whose address the first candidate could not reach: the address-only document
+answered `502`; the address-then-name document answered `200`, and the engine log
+named the second member as the one it used. The same harness was run with the
+`url-test` group and confirmed it moves off a failing first member, and treats a
+`403` health answer as alive. **Tier: DE-RISKED** — loopback only, no appliance;
+it shows the engine's selection behaves as intended, not that a censored network
+permits either form.
+
+**How it generalises.** Not "a name is better than an address" — it is neither.
+The rule is: wherever a tunnel dials the hub, carry both forms and let the engine
+prefer the one this route was measured on. The value of the second form is
+entirely in what the resolver returns, so a second candidate that resolves to the
+compiled address buys nothing and costs a health check.
+
+**What is unproven.** That a real network exists which permits the hub's name and
+refuses the compiled address, and that the name there resolves to a permitted one.
+No such network has been measured; A24 records the opposite shape, where the
+address works. The decision logic is pinned by
+`the_maintenance_tunnel_carries_the_hub_name_after_the_address` and the routing
+table; the network claim is **UNPROVABLE HERE**. Falsification register F1.
+
+### 8.2 A torn TLS record is classified `Transport`, not `ResetDuringHandshake` (2026-12-01)
+
+`Failure::is_reset_kind` lists `UnexpectedEof` and `InvalidData` on the stated
+grounds that a middlebox which proxies the ClientHello and then drops the flow
+produces them. Measured 2026-12-01 with the in-process hostile harness
+(`hub/client.rs::hostile`): a record torn mid-handshake and injected garbage both
+arrive as `io::Error(Other)` **wrapping** `io::Error(UnexpectedEof | InvalidData)`,
+and `io::Error::source()` returns the inner error's source rather than the inner
+error, so the classification walk sees only `Other` and returns `Transport`.
+
+Consequences, stated at their tier:
+
+- The **maintenance** retry does not depend on it: that rule is "no HTTP status",
+  which both shapes produce. **DE-RISKED** (harness).
+- The **activation-tunnel** retry does: `retryable_over_tunnel()` excludes
+  `Transport`, so a torn handshake does not reach `:8453`. **PROVISIONAL** — read
+  from the code and the measured classification, not observed on a network.
+- A fix that descends nested `io::Error`s would also make injected garbage a reset
+  (it carries `InvalidData`), which is why it was not taken this round:
+  the code has no way to tell "corrupt bytes" from "cut flow". Recorded in
+  [`STILL-OPEN.md`](STILL-OPEN.md), not fixed.
+
+Pinned by `a_torn_record_reaches_the_client_as_transport` and
+`injected_garbage_is_not_classified_as_a_reset`, so a future change to the
+classifier must update them deliberately.
+
+### 8.3 Falsification register
+
+Each row is a claim this document makes that cannot be tested from the checkout,
+the measurement that would settle it, and the artifact that carries the
+measurement. None of these is a plan to build something; each is a run someone on
+the affected network can do with what ships today.
+
+**F1 — the second candidate can help.** *Claim:* a network permits the hub's name
+and refuses the compiled address, and the name resolves to an address it permits.
+*Measurement:* the hand-driven engine run used in A24, once with the maintenance
+document's candidate list cut to the **name only**. Passing is the path filter's
+`403` on `/api/health` and PocketBase's `400` on `POST /api/activate`, i.e. the
+same result A24 got from the address. *Artifact:* the engine command and its log,
+plus the two HTTP answers. *Cheapest route:* one engine run on that network.
+*Recorded here; result goes in [`../operate/CLAIMS.md`](../operate/CLAIMS.md) §5 as
+a new dated row.*
+
+**F2 — the plan reset is not the substitution.** *Claim:* the TLS reset on `:8445`
+is a property of the network, not of dialling the address. *Measurement:* the app's
+generated plan document run twice from that network, `server:` set to the hub's
+hostname and then to the compiled address, carrying the same HTTPS request.
+*Artifact:* both engine runs, plus the client support log lines `[plan] server=…`,
+`[hub] direct failed (no status)…` and `[hub] retry via maintenance ok|failed`.
+*Cheapest route:* a support log from one connect first — `[plan] server=<ip>
+(prefer_maintenance)` plus a failed connect already shows the substitution was
+active when it failed, which is the half that matters. *Recorded here and in
+[`STILL-OPEN.md`](STILL-OPEN.md).*
+
+**F3 — the reported "free tunnel failed too" was the never-tried path.** *Claim:*
+the incident's second line named a route that was never formed. *Measurement:* the
+incident's support log. A pre-fix log shows it only by **absence**: no
+`[hub] retry via maintenance failed err=None`, and no `[maintenance] engine
+started` before it. A post-fix log says it in words: `no maintenance route could
+be formed (<reason>)`. *Artifact:* the support log already collected. *Cheapest
+route:* read the existing log.
+
+**F4 — a keyed build forms the route.** *Claim:* a release build carrying
+`CHRYSALIS_FREE_TIER_KEY` starts the maintenance engine and dials through it.
+*Measurement:* one `[maintenance] engine started proxy=…` line at startup and one
+`[hub] retry via maintenance ok` after a block. *Artifact:* one support log from a
+release build. *Not testable here:* this checkout's test binary carries no key.
+
+**F5 — a torn handshake never reaches the activation tunnel.** *Claim:* §8.2's
+consequence for `retryable_over_tunnel`. *Measurement:* a support log from a
+network whose appliance tears the handshake, showing whether
+`the direct connection to the hub was reset; retrying … through the activation
+tunnel` appears. *Artifact:* that line, or its absence, beside
+`[hub] direct failed (no status)`. *Recorded here and in
+[`STILL-OPEN.md`](STILL-OPEN.md).*
 
 ## 9. Failsafes, added 2026-11-19
 

@@ -374,9 +374,11 @@ pub fn prune_staging_dir(staging_dir: &Path) {
 /// failure calls for it.
 ///
 /// Returns `Ok(None)` when the route should not be used (the hub ANSWERED, whatever
-/// the status). Extracted from `download`'s error arm: that function already
-/// handles the redirect policy and the signature checks, and the extra branch
-/// inline pushed it past this crate's cognitive-complexity limit.
+/// the status) — and `Err` carrying no-route as its cause, with the reason spelled
+/// out, because a download that could not be retried must not read as one that
+/// was. Extracted from `download`'s error arm: that function already handles the
+/// redirect policy and the signature checks, and the extra branch inline pushed it
+/// past this crate's cognitive-complexity limit.
 async fn retry_download_over_maintenance(
     error: &reqwest::Error,
     hub: &str,
@@ -385,10 +387,6 @@ async fn retry_download_over_maintenance(
     if !crate::chrysalis::activation_tunnel::note_failure_and_decide_retry(error) {
         return Ok(None);
     }
-    tracing::warn!(
-        target: "chrysalis::activation_tunnel",
-        "the direct update download produced no response; retrying through the maintenance tunnel"
-    );
     // `_retry`, not `hub_client_for`: this call site may START a maintenance engine.
     //
     // Fixed 2026-11-19, and it was the last of the three retry sites to be missed.
@@ -398,7 +396,21 @@ async fn retry_download_over_maintenance(
     // also the call that REPAIRS a blocked device, so of the three it is the one
     // that most needs to be able to start the route it is retrying over.
     let retry =
-        crate::chrysalis::activation_tunnel::hub_client_for_retry(hub, crate::chrysalis::hub::Timeout::Download).await;
+        match crate::chrysalis::activation_tunnel::hub_client_for_retry(hub, crate::chrysalis::hub::Timeout::Download)
+            .await
+        {
+            Ok(client) => client,
+            Err(reason) => {
+                return Err(anyhow::anyhow!(
+                    "could not reach {url} ({error:#}), and the maintenance tunnel was not tried: {}",
+                    reason.detail(hub)
+                ));
+            }
+        };
+    tracing::warn!(
+        target: "chrysalis::activation_tunnel",
+        "the direct update download produced no response; retrying through the maintenance tunnel"
+    );
     let sent = retry.client().get(url).send().await;
     if !crate::chrysalis::activation_tunnel::log_retry_outcome(&sent) {
         return Err(anyhow::anyhow!(

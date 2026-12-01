@@ -2176,6 +2176,28 @@ release assets, and it remains **not done**.
 >    accepted only after the real vendored engine loaded all four and matched
 >    traffic through them — not because the sizes looked plausible.
 
+## The censored-network report: reported honestly, never shown fixed
+
+**Added 2026-12-01.** A device on a filtered network reported a TLS reset on the
+hub and "the free tunnel failed too" on the same machine where the free tunnel had
+carried traffic before. The second clause was false and is fixed: a retry that
+could not form a route is now reported as not tried, and the free tunnel carries
+the hub's name as a second candidate (see
+[`MAINTENANCE-TUNNEL.md`](MAINTENANCE-TUNNEL.md) §8.1).
+
+**What is still not shown:** that a connection now succeeds where it previously
+failed. No censored network is reachable from this checkout, so the plausible
+outcome — the same reset, reported honestly — is the one that stands. The artifact
+that settles it is F1 and F2 in that document's sibling register: a support log
+plus one hand-driven engine run from that network. Until then the incident is
+reported accurately and not resolved.
+
+**Also recorded, not fixed:** a TLS record torn mid-handshake classifies as
+`Transport`, not `ResetDuringHandshake`, so the *activation-tunnel* retry
+(`retryable_over_tunnel`) does not fire on it. The maintenance retry does, because
+it keys on "no HTTP status". The mechanism and why the obvious fix was rejected
+are in [`MAINTENANCE-TUNNEL.md`](MAINTENANCE-TUNNEL.md) §8.2.
+
 ## If you are the next agent here
 
 1. **Read the "never met a database" section above first** — the term/renewal

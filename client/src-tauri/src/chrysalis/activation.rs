@@ -469,9 +469,10 @@ where
 /// inline pushed the function past this crate's cognitive-complexity limit. Doing
 /// it here also gives the rule one home, so the three call sites cannot drift.
 ///
-/// Returns `None` when this failure is not one the route should carry — a hub
-/// that ANSWERED (any status) is reachable, and switching routes would only make
-/// a working call slower.
+/// Returns `None` when there is nothing further to report — this failure is not
+/// one the route should carry (a hub that ANSWERED any status is reachable, and
+/// switching routes would only make a working call slower), or no route could be
+/// formed or the retry was made and failed. The log line distinguishes which.
 async fn retry_over_maintenance<B: Serialize + Sync>(
     error: &reqwest::Error,
     path: &str,
@@ -482,16 +483,31 @@ async fn retry_over_maintenance<B: Serialize + Sync>(
         return None;
     }
     let url = format!("{hub}{path}");
+    // `_retry`, not `hub_client_for`: this is the one call site allowed to START a
+    // maintenance engine. Reading only a warm one meant a cold launch found none and
+    // retried direct into the same failure — see `maintenance_proxy_or_start`.
+    let retry = match crate::chrysalis::activation_tunnel::hub_client_for_retry(
+        hub,
+        crate::chrysalis::hub::Timeout::Activation,
+    )
+    .await
+    {
+        Ok(client) => client,
+        Err(reason) => {
+            // Nothing was sent through a route that does not exist. The reason is
+            // a state, so this line cannot read as a retry that was made and failed.
+            tracing::warn!(
+                target: "chrysalis::activation_tunnel",
+                "the direct connection produced no response, and no maintenance route could be \
+                 formed ({reason:?}); {path} was not retried through it"
+            );
+            return None;
+        }
+    };
     tracing::warn!(
         target: "chrysalis::activation_tunnel",
         "the direct connection to the hub produced no response; retrying {path} through the maintenance tunnel"
     );
-    // `_retry`, not `hub_client_for`: this is the one call site allowed to START a
-    // maintenance engine. Reading only a warm one meant a cold launch found none and
-    // retried direct into the same failure — see `maintenance_proxy_or_start`.
-    let retry =
-        crate::chrysalis::activation_tunnel::hub_client_for_retry(hub, crate::chrysalis::hub::Timeout::Activation)
-            .await;
     let sent = retry.client().post(&url).json(body).send().await;
     if crate::chrysalis::activation_tunnel::log_retry_outcome(&sent) {
         sent.ok()

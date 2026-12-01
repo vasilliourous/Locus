@@ -24,6 +24,65 @@ commercial gaps, [`../business/17-not-built.md`](../business/17-not-built.md).
 
 ---
 
+## THE FREE TUNNEL WAS REPORTED AS FAILED WHEN IT WAS NEVER TRIED (2026-12-01)
+
+**The report.** A device on a filtered network said the direct route was reset
+during the TLS handshake *and* that "the free tunnel failed too" — on a network
+where the free tunnel had carried traffic from the same machine.
+
+**What was found.** `hub_client_for_retry` could not express "no route". When
+`maintenance_proxy_or_start` returned `None` — no free-tier key in the build, an
+engine that failed to start, or a momentary `try_lock` contention — the function
+fell back to `client_with_proxy(hub, timeout, None)`, which is a **direct**
+client, and every caller sent its retry direct and reported the result as the
+tunnel's failure. The probe's sentence was *"the free tunnel failed too … your
+network is blocking both"*, which named a route that had never been formed. The
+probe also tested `activation_tunnel_available()` (the `:8453` key) rather than
+`maintenance_tunnel_available()` (the `:8443` key), so a build carrying one and
+not the other produced a sentence that was simply false about the build.
+
+**Why the flag was not the cause.** The brief that opened this investigation
+proposed that `prefer_maintenance` makes `tier.rs::dial_server` swap the plan
+tunnel's hostname for the hub's address, and that this breaks a network filtering
+by TLS SNI. Measured, it cannot: the plan outbound is `ss`, whose stream presents
+no name, so a name-dialled stream and an address-dialled one are byte-identical on
+the wire whenever DNS resolves — the only thing the substitution removes is the
+lookup. The measurement is in the entry below and in
+[`MAINTENANCE-TUNNEL.md`](MAINTENANCE-TUNNEL.md) §5. The substitution was left
+alone: it is the one remedy a DNS-filtered network has.
+
+**The fix.** `hub_client_for_retry` returns `Result<HubClient, NoRoute>`, where
+`Err` means no route was formed and nothing was sent, and `NoRoute`
+(`NoKey | Draining | StartFailed | ProxyUnusable`) owns the user-facing sentence as
+a method — so a path that formed no route cannot emit "it failed". All four
+call sites (activation, heartbeat, update download, probe) branch on it; the probe's
+separate key pre-check disappeared into the `NoRoute::NoKey` arm. The free tunnel's
+generated document also gained the hub's **name** as a second candidate — address
+first, name second. The mechanism is DNS address diversity, not a name on the wire:
+a Shadowsocks stream presents none, so the name helps only when it resolves to an
+address different from the compiled constant. Pinned by
+`the_maintenance_tunnel_carries_the_hub_name_after_the_address` (observed failing
+against the one-candidate document) and
+`the_two_candidate_maintenance_document_is_accepted_by_the_engine`. The retry path
+also gained the drain gate it previously bypassed: `route_decision` answers
+`NoRoute::Draining` instead of handing a request to a listener a handover is about
+to stop.
+
+**The rule.** "No route could be formed" is not "the route failed". A log line and
+a user-facing sentence must distinguish an attempt that was made from one that was
+not, or the operator chases the network for a defect in the client.
+
+**Measured, with the vendored engine — loopback only.** Three plan documents
+differing only in the `server` field — the hub's name, the same IP, and a name that
+does not resolve — carried to a **local** SS2022 listener: name `200`, address
+`200`, unresolvable name `502`. Two maintenance documents differing only in
+candidate list: the address-only document returned `502` when the address was
+refused, the address-then-name document returned `200` on the second candidate.
+This says the engine treats the forms identically when the name resolves; it is
+**not** evidence about a filtering appliance, because none was present. The
+in-process shape harness added this round (`hub/client.rs::hostile`) covers the
+transport failures a network produces; it is likewise a simulation.
+
 ## THE FOURTH TIME: deploy.sh COULD NOT TELL THAT A HOOK WAS AHEAD OF ITS SCHEMA (2026-11-28)
 
 **What was found.** The three-column drift recorded below already had an entry —

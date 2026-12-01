@@ -440,12 +440,13 @@ pub async fn probe(report: ClientReport) -> Result<ProbeResponse> {
 ///
 /// # The error names which network
 ///
-/// The three failure shapes are genuinely different problems and the operator
-/// acts differently on each, so they are not collapsed into "could not reach the
+/// The failure shapes are genuinely different problems and the operator acts
+/// differently on each, so they are not collapsed into "could not reach the
 /// hub":
-///   * no response, no tunnel available  → their network blocks the hub
-///   * no response, tunnel also failed   → their network blocks both
-///   * an HTTP status                    → the hub answered; this is not a network problem
+///   * no response, this build has no free-tier key → not a network finding
+///   * no response, no free-tunnel route could be formed → the tunnel was never tried
+///   * no response, tunnel tried and also failed → their network blocks both
+///   * an HTTP status → the hub answered; this is not a network problem
 async fn probe_hub(hub: &str, body: &ProbeRequest, url: &str) -> Result<(u16, String)> {
     use crate::chrysalis::activation_tunnel;
     use crate::chrysalis::hub::{Failure, Timeout};
@@ -468,18 +469,16 @@ async fn probe_hub(hub: &str, body: &ProbeRequest, url: &str) -> Result<(u16, St
                 return Err(anyhow::anyhow!("the hub did not answer: {error}.{remedy}"));
             }
 
-            // The tunnel is unavailable in a build that carries no free-tier key.
-            // Say so explicitly: "both blocked" and "this build has no tunnel" are
-            // different answers and an operator chasing the first would be wrong.
-            if !activation_tunnel::activation_tunnel_available() {
-                return Err(anyhow::anyhow!(
-                    "the hub could not be reached directly and this build carries no free-tier \
-                     key, so the free tunnel was not available. This is very likely your \
-                     network refusing {hub}."
-                ));
-            }
-
-            let retry = activation_tunnel::hub_client_for_retry(hub, Timeout::Activation).await;
+            // No route formed is NOT a route that failed. The sentence comes from
+            // the outcome itself (`NoRoute`), so this arm cannot claim the second
+            // route was tried — and the build-has-no-key case is one of those
+            // states now, not a separate pre-check with its own copy of the message.
+            let retry = match activation_tunnel::hub_client_for_retry(hub, Timeout::Activation).await {
+                Ok(client) => client,
+                Err(reason) => {
+                    return Err(anyhow::anyhow!("{}", reason.sentence(hub, Failure::classify(&error))));
+                }
+            };
             match retry.client().post(url).json(body).send().await {
                 Ok(response) => {
                     tracing::info!(target: "chrysalis::probe", "[probe] answered via the free tunnel");
@@ -796,6 +795,38 @@ mod tests {
             worthy_of_tunnel(Failure::Transport),
             "a blackholed connection must still be tried over the tunnel by a one-shot probe"
         );
+    }
+
+    /// A route that was never formed must not be reported as one that failed.
+    ///
+    /// The client used to send this retry direct when no maintenance proxy could
+    /// be formed, and report the result as "the free tunnel failed too ... your
+    /// network is blocking both" — a claim about a route it had not tried. The
+    /// words now live on the state, so every state is asserted, including the one
+    /// this test binary cannot reach (it carries no free-tier key).
+    #[test]
+    fn no_never_tried_state_claims_an_attempt_was_made() {
+        use crate::chrysalis::activation_tunnel::NoRoute;
+        use crate::chrysalis::hub::Failure;
+
+        for reason in [
+            NoRoute::NoKey,
+            NoRoute::Draining,
+            NoRoute::StartFailed,
+            NoRoute::ProxyUnusable,
+        ] {
+            let text = reason.sentence("hub.example.org", Failure::ResetDuringHandshake);
+            assert!(
+                text.contains("not tried") || text.contains("not available"),
+                "{reason:?} must say the second route was not attempted: {text}"
+            );
+            for claim in ["failed too", "blocking both", "free tunnel failed"] {
+                assert!(
+                    !text.contains(claim),
+                    "{reason:?} attributes a failure to a route that was never formed: {text}"
+                );
+            }
+        }
     }
 
     #[test]

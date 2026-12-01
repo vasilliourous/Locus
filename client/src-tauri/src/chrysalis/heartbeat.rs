@@ -587,8 +587,9 @@ pub async fn beat(credential: &Credential, fingerprint: &str) -> BeatOutcome {
 /// calls for it.
 ///
 /// Returns `None` when the route should not be used (the hub ANSWERED, whatever
-/// the status) or when it was used and also failed — in both cases the call site
-/// reports the original failure, which is the one that describes the network.
+/// the status), when no route could be formed, or when one was used and also
+/// failed — in every case the call site reports the original failure, which is the
+/// one that describes the network. The log line names which of the three it was.
 ///
 /// Extracted from `beat`'s error arm: that arm already consults the classifier and
 /// may fall back to the activation tunnel, and the extra branch inline pushed the
@@ -601,15 +602,29 @@ async fn retry_beat_over_maintenance<B: serde::Serialize + Sync>(
     if !crate::chrysalis::activation_tunnel::note_failure_and_decide_retry(error) {
         return None;
     }
-    tracing::warn!(
-        target: "chrysalis::activation_tunnel",
-        "the direct heartbeat produced no response; retrying through the maintenance tunnel"
-    );
     // `_retry`, not `hub_client_for`: this call site may START a maintenance engine.
     // A heartbeat on a device that dropped its plan tunnel is exactly when an engine
     // may have been stopped at TUN-up and never restarted.
     let retry =
-        crate::chrysalis::activation_tunnel::hub_client_for_retry(hub, crate::chrysalis::hub::Timeout::Heartbeat).await;
+        match crate::chrysalis::activation_tunnel::hub_client_for_retry(hub, crate::chrysalis::hub::Timeout::Heartbeat)
+            .await
+        {
+            Ok(client) => client,
+            Err(reason) => {
+                // Nothing was sent: no route could be formed. Do not report it as a
+                // beat that went through the tunnel and failed.
+                tracing::warn!(
+                    target: "chrysalis::activation_tunnel",
+                    "the direct heartbeat produced no response, and no maintenance route could be \
+                     formed ({reason:?}); the beat was not retried through it"
+                );
+                return None;
+            }
+        };
+    tracing::warn!(
+        target: "chrysalis::activation_tunnel",
+        "the direct heartbeat produced no response; retrying through the maintenance tunnel"
+    );
     let sent = retry
         .client()
         .post(format!("{hub}/api/heartbeat"))

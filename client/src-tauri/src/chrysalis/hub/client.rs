@@ -494,13 +494,21 @@ const fn is_name_resolution(kind: std::io::ErrorKind) -> bool {
 ///
 ///   * `ConnectionReset` — the RST itself.
 ///   * `BrokenPipe`      — the same RST observed while writing.
-///   * `UnexpectedEof`   — **the common one.** A TLS connection closed inside
-///     the handshake reports a clean EOF at the record layer, and hyper
-///     surfaces it as `UnexpectedEof`. This is what an appliance that proxies
-///     the ClientHello and then drops the flow produces.
+///   * `UnexpectedEof`   — a TLS connection closed inside the handshake.
 ///   * `InvalidData`     — the record layer receiving something that is not a
 ///     TLS record, which is what an in-line appliance's rewritten bytes look
 ///     like.
+///
+/// **Measured 2026-12-01, and narrower than this list suggests.** A torn record
+/// (`tls handshake eof`) and injected garbage both reach this function as
+/// `io::Error(Other)` *wrapping* an `io::Error(UnexpectedEof | InvalidData)`.
+/// `io::Error::source()` returns the inner error's source, not the inner error,
+/// so the walk in [`reset_in_chain`] sees only `Other` and both classify as
+/// `Transport`. The members below are therefore reached only when the kind lands
+/// on the outer error, which `ConnectionReset` (a bare RST) does and a teardown
+/// inside rustls does not. `a_torn_record_reaches_the_client_as_transport`
+/// pins the measured behaviour; see `docs/reference/MAINTENANCE-TUNNEL.md` §8.2
+/// for why the retry paths key on "no HTTP status" instead of on this set.
 ///
 /// Deliberately NOT here: `NotFound`/`HostUnreachable` (a naming failure with
 /// its own class), `ConnectionRefused` (already retryable as its own class), and
@@ -664,6 +672,26 @@ pub async fn client_with_proxy(hub: &str, timeout: Timeout, proxy: Option<reqwes
             selected
         }
     }
+}
+
+/// [`client_with_proxy`] that cannot silently return a **direct** client.
+///
+/// `client_with_proxy` treats a proxy-construction failure as "fall back to the
+/// ordinary client", which is right for a call whose direct path is a real option
+/// and wrong for the retry: there, a client that is not bound to the proxy makes
+/// `Ok(..)` mean "a route exists" when no route does, and the caller reports the
+/// resulting direct failure as the tunnel's. That is the defect this module's
+/// retry path was changed to stop, and it is only closed if the constructor can
+/// fail.
+pub async fn try_client_with_proxy(hub: &str, timeout: Timeout, proxy: reqwest::Proxy) -> Result<HubClient> {
+    // The store selection is reused from the ordinary client for the same reason
+    // `client_with_proxy` reuses it: a second probe would be a second policy.
+    let selected = client(hub, timeout).await;
+    let client = proxied_client(timeout, &proxy)?;
+    Ok(HubClient {
+        client,
+        diagnosis: selected.diagnosis().cloned(),
+    })
 }
 
 /// Builds (once per proxy URL) a client that dials through `proxy`.
@@ -1252,5 +1280,312 @@ mod live_tests {
             .await
             .expect("the platform store must verify the hub on this machine");
         assert!(response.status().is_success());
+    }
+}
+
+#[cfg(test)]
+mod hostile {
+    //! A deterministic censoring middlebox, in-process and on loopback.
+    //!
+    //! The client cannot reach a real appliance from a test, and every claim about
+    //! one is therefore a claim about a shape. This module produces the shapes on
+    //! the wire — an SNI-keyed reset, a bare reset, a blackhole, a slow drip, a
+    //! truncated handshake, a refused port — so `Failure::classify` and the retry
+    //! decision are exercised against real `reqwest` errors instead of reasoned
+    //! about. It is **not** evidence about any real network: it is a simulation of
+    //! the shapes one produces.
+    //!
+    //! No DNS stub is here because nothing under test resolves a name: the plan and
+    //! maintenance outbounds resolve names inside the engine, and the hub client is
+    //! given an address by `resolve` below. What a name resolves to is measured by
+    //! the engine runs, not by this crate.
+
+    use super::Failure;
+    use crate::chrysalis::activation_tunnel::{NoRoute, retry_decision};
+    use std::io::{Read as _, Write as _};
+    use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+    use std::time::Duration;
+
+    #[derive(Clone, Copy, Debug)]
+    enum Behaviour {
+        /// Read the ClientHello, then cut the flow with a RST.
+        Reset,
+        /// RST when the ClientHello's SNI is `name`; otherwise hold and never
+        /// answer (a timeout, not a reset).
+        ResetForName(&'static str),
+        /// Accept and never answer.
+        Blackhole,
+        /// Send a byte at a time, never completing a handshake.
+        SlowDrip,
+        /// Send a TLS record header that promises more bytes than the close
+        /// delivers — the shape of a flow cut mid-record.
+        TornAtRecord,
+        /// Send bytes that are not a TLS record at all, then close.
+        Garbage,
+    }
+
+    /// Starts the listener and returns its port. The thread lives for the test.
+    fn spawn(behaviour: Behaviour) -> u16 {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind a loopback listener");
+        let port = listener.local_addr().expect("local address").port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let _ = std::thread::spawn(move || handle(stream, behaviour));
+            }
+        });
+        port
+    }
+
+    fn handle(mut stream: TcpStream, behaviour: Behaviour) {
+        match behaviour {
+            Behaviour::Blackhole => std::thread::sleep(Duration::from_secs(30)),
+            Behaviour::SlowDrip => {
+                for _ in 0..300 {
+                    if stream.write_all(&[0x16]).is_err() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+            Behaviour::TornAtRecord => {
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                // handshake record, length 0x0040, three bytes of it, then FIN
+                let _ = stream.write_all(&[0x16, 0x03, 0x03, 0x00, 0x40, 0x02, 0x00, 0x00]);
+                let _ = stream.flush();
+            }
+            Behaviour::Garbage => {
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(&[0x16; 8]);
+                let _ = stream.flush();
+            }
+            Behaviour::Reset => {
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                reset(stream);
+            }
+            Behaviour::ResetForName(name) => {
+                let mut buf = [0u8; 4096];
+                let read = stream.read(&mut buf).unwrap_or(0);
+                if sni(&buf[..read]).as_deref() == Some(name) {
+                    reset(stream);
+                } else {
+                    // The name is not the one this filter blocks: behave like a
+                    // server that has stopped answering.
+                    std::thread::sleep(Duration::from_secs(30));
+                }
+            }
+        }
+    }
+
+    /// Cut the flow with a RST rather than a FIN.
+    fn reset(stream: TcpStream) {
+        let linger = socket2::Socket::from(stream);
+        let _ = linger.set_linger(Some(Duration::ZERO));
+        drop(linger);
+    }
+
+    /// The SNI in a TLS ClientHello, or `None` when the buffer is not one.
+    fn sni(buf: &[u8]) -> Option<String> {
+        // record: type(1) version(2) len(2); handshake: type(1) len(3)
+        if buf.first() != Some(&0x16) || buf.get(5) != Some(&0x01) {
+            return None;
+        }
+        let mut i = 9 + 2 + 32; // version + random
+        let sid = *buf.get(i)? as usize;
+        i += 1 + sid;
+        let suites = u16::from_be_bytes([*buf.get(i)?, *buf.get(i + 1)?]) as usize;
+        i += 2 + suites;
+        let compression = *buf.get(i)? as usize;
+        i += 1 + compression;
+        let extensions = u16::from_be_bytes([*buf.get(i)?, *buf.get(i + 1)?]) as usize;
+        i += 2;
+        let end = i.checked_add(extensions)?.min(buf.len());
+        while i + 4 <= end {
+            let kind = u16::from_be_bytes([buf[i], buf[i + 1]]);
+            let len = u16::from_be_bytes([buf[i + 2], buf[i + 3]]) as usize;
+            i += 4;
+            if kind == 0x0000 {
+                let mut j = i + 2; // server_name_list length
+                let name_len = u16::from_be_bytes([*buf.get(j + 1)?, *buf.get(j + 2)?]) as usize;
+                j += 3; // type(1) + name_len(2)
+                return String::from_utf8(buf.get(j..j + name_len)?.to_vec()).ok();
+            }
+            i += len;
+        }
+        None
+    }
+
+    /// Sends one request to `port`, resolving `host` there, and returns the error
+    /// the client produced. The timeout is short: a blackhole must not cost the
+    /// suite its `Timeout::Activation` ceiling.
+    fn failure_for(port: u16, host: &str, timeout: Duration) -> reqwest::Error {
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a current-thread runtime");
+        runtime.block_on(async move {
+            let client = reqwest::Client::builder()
+                .timeout(timeout)
+                .resolve(host, addr)
+                // Every production builder in this module sets this; without it the
+                // harness follows `HTTPS_PROXY`/`ALL_PROXY` from the environment and
+                // stops being the deterministic listener it claims to be.
+                .no_proxy()
+                .build()
+                .expect("build the hostile-test client");
+            client
+                .get(format!("https://{host}:{port}/api/health"))
+                .send()
+                .await
+                .expect_err("the hostile listener must not answer")
+        })
+    }
+
+    const FAST: Duration = Duration::from_millis(600);
+
+    /// A reset before any byte of HTTP: no status, classified as a reset, and the
+    /// retry rule fires.
+    #[test]
+    fn a_bare_reset_has_no_status_and_is_a_reset() {
+        let error = failure_for(spawn(Behaviour::Reset), "blocked.test", FAST);
+        assert_eq!(Failure::classify(&error), Failure::ResetDuringHandshake);
+        assert!(error.status().is_none(), "a reset produces no HTTP status");
+        assert!(
+            retry_decision(error.status().is_none(), true),
+            "no status with a key must retry"
+        );
+    }
+
+    /// **The SNI-filter shape.** One listener, two names: the blocked one is cut,
+    /// the other is merely never answered. The two must classify differently, or a
+    /// name-keyed filter and a dead server are the same event to the client.
+    #[test]
+    fn an_sni_filter_cuts_the_named_host_and_not_another() {
+        let port = spawn(Behaviour::ResetForName("blocked.test"));
+
+        let cut = failure_for(port, "blocked.test", FAST);
+        assert_eq!(
+            Failure::classify(&cut),
+            Failure::ResetDuringHandshake,
+            "the blocked name must classify as the reset a middlebox produces"
+        );
+        assert!(cut.status().is_none());
+
+        let held = failure_for(port, "allowed.test", FAST);
+        assert_eq!(
+            Failure::classify(&held),
+            Failure::Transport,
+            "the same listener must not look like a reset to a permitted name"
+        );
+        assert!(held.status().is_none());
+    }
+
+    /// A blackhole produces a timeout, never a status. It is still retried: on a
+    /// one-shot hub call a silent drop is at least as common as a reset.
+    #[test]
+    fn a_blackhole_is_a_timeout_with_no_status() {
+        let error = failure_for(spawn(Behaviour::Blackhole), "blocked.test", FAST);
+        assert_eq!(Failure::classify(&error), Failure::Transport);
+        assert!(error.status().is_none());
+        assert!(
+            retry_decision(error.status().is_none(), true),
+            "a blackhole must still be retried by a one-shot call"
+        );
+    }
+
+    /// A slow drip never completes, so it ends as the same timeout.
+    #[test]
+    fn a_slow_drip_is_a_timeout_with_no_status() {
+        let error = failure_for(spawn(Behaviour::SlowDrip), "blocked.test", FAST);
+        assert_eq!(Failure::classify(&error), Failure::Transport);
+        assert!(error.status().is_none());
+    }
+
+    /// A flow cut **mid-record** is measured to classify as `Transport`, not as a
+    /// reset, because rustls wraps `UnexpectedEof` inside an `io::Error(Other)`
+    /// that `io::Error::source()` does not expose.
+    ///
+    /// This pins the truth rather than the intent. The retry paths do not depend on
+    /// it — they key on "no HTTP status", which this shape does produce — but
+    /// `Failure::retryable_over_tunnel` (the activation-tunnel path) does, and
+    /// that gap is recorded in `MAINTENANCE-TUNNEL.md` §8.2 and
+    /// `STILL-OPEN.md`. If the classifier ever learns to descend nested
+    /// `io::Error`s, this test must change with it, deliberately.
+    #[test]
+    fn a_torn_record_reaches_the_client_as_transport() {
+        let error = failure_for(spawn(Behaviour::TornAtRecord), "blocked.test", FAST);
+        assert_eq!(Failure::classify(&error), Failure::Transport);
+        assert!(error.status().is_none());
+    }
+
+    /// Bytes that are not a TLS record at all are **not** a reset, and the
+    /// classifier says so. Measured, not assumed: rustls reports
+    /// `InvalidMessage(UnknownProtocolVersion)` inside an `io::Error(Other)` whose
+    /// inner `InvalidData` is not reachable through `source()`, so `Transport` is
+    /// the honest answer — a corrupt message is a different event from a cut flow.
+    /// Pinning it stops a future "just add InvalidData" edit from turning every
+    /// injected-garbage failure into a name-block signature.
+    #[test]
+    fn injected_garbage_is_not_classified_as_a_reset() {
+        let error = failure_for(spawn(Behaviour::Garbage), "blocked.test", FAST);
+        assert_eq!(Failure::classify(&error), Failure::Transport);
+        assert!(error.status().is_none());
+    }
+
+    /// A closed port is a refusal, which is in the retry set (`Refused`).
+    #[test]
+    fn a_refused_port_is_a_refusal() {
+        let port = {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
+            listener.local_addr().expect("addr").port()
+            // dropped: nothing is listening on that port now
+        };
+        let error = failure_for(port, "blocked.test", FAST);
+        assert_eq!(Failure::classify(&error), Failure::Refused);
+        assert!(error.status().is_none());
+    }
+
+    /// None of the transport shapes can be mistaken for an answer.
+    #[test]
+    fn no_hostile_shape_produces_an_http_status() {
+        for behaviour in [
+            Behaviour::Reset,
+            Behaviour::Blackhole,
+            Behaviour::SlowDrip,
+            Behaviour::TornAtRecord,
+            Behaviour::Garbage,
+        ] {
+            let error = failure_for(spawn(behaviour), "blocked.test", FAST);
+            assert!(
+                error.status().is_none(),
+                "{behaviour:?} produced an HTTP status, which would mean the hub answered"
+            );
+        }
+    }
+
+    /// Every "not formed" state says the second route was not tried, and never
+    /// that it failed. This is the message half of the same invariant the enum
+    /// makes structural.
+    #[test]
+    fn the_not_formed_states_do_not_claim_the_tunnel_failed() {
+        for reason in [
+            NoRoute::NoKey,
+            NoRoute::Draining,
+            NoRoute::StartFailed,
+            NoRoute::ProxyUnusable,
+        ] {
+            let text = reason.sentence("hub.example.org", Failure::ResetDuringHandshake);
+            assert!(
+                text.contains("not tried") || text.contains("not available"),
+                "{reason:?}: {text}"
+            );
+            assert!(
+                !text.contains("failed too") && !text.contains("blocking both"),
+                "{reason:?}: {text}"
+            );
+        }
     }
 }
