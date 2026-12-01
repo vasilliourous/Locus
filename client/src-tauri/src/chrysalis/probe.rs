@@ -479,7 +479,7 @@ async fn probe_hub(hub: &str, body: &ProbeRequest, url: &str) -> Result<(u16, St
                     return Err(anyhow::anyhow!("{}", reason.sentence(hub, Failure::classify(&error))));
                 }
             };
-            match retry.client().post(url).json(body).send().await {
+            match activation_tunnel::while_in_flight(retry.client().post(url).json(body).send()).await {
                 Ok(response) => {
                     tracing::info!(target: "chrysalis::probe", "[probe] answered via the free tunnel");
                     let status = response.status().as_u16();

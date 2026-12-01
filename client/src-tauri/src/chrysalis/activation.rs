@@ -508,7 +508,7 @@ async fn retry_over_maintenance<B: Serialize + Sync>(
         target: "chrysalis::activation_tunnel",
         "the direct connection to the hub produced no response; retrying {path} through the maintenance tunnel"
     );
-    let sent = retry.client().post(&url).json(body).send().await;
+    let sent = crate::chrysalis::activation_tunnel::while_in_flight(retry.client().post(&url).json(body).send()).await;
     if crate::chrysalis::activation_tunnel::log_retry_outcome(&sent) {
         sent.ok()
     } else {

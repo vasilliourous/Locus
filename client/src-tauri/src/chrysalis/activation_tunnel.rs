@@ -1894,13 +1894,28 @@ fn in_flight_count() -> usize {
 /// A guard rather than a pair of calls: an early `return` or a `?` in the request
 /// path would otherwise leak the count, and a leaked count means the drain waits
 /// for its full timeout on every handover.
-struct InFlight;
+pub(crate) struct InFlight;
 
 impl InFlight {
     fn enter() -> Self {
         in_flight_counter().fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Self
     }
+}
+
+/// Runs one request while counting it in flight, so a handover drain waits for it.
+///
+/// # Why this wraps the request rather than the client
+///
+/// `hub_client_for_retry` builds a client and returns; the request happens at the
+/// call site. A guard taken in the constructor would be dropped before the request
+/// was sent, so it would count nothing. This wrapper is the smallest shape that
+/// keeps the count for exactly the life of the future — and, unlike a guard each
+/// caller adds by hand, it cannot be forgotten at one of the four retry sites,
+/// which is how the gap this fixes came to exist.
+pub(crate) async fn while_in_flight<F: std::future::Future>(request: F) -> F::Output {
+    let _in_flight = InFlight::enter();
+    request.await
 }
 
 impl Drop for InFlight {
@@ -3001,6 +3016,58 @@ mod tests {
             FREE_TIER_PORT, TUNNEL_PORT,
             "the two tunnels must not collide on one listener"
         );
+    }
+
+    /// A maintenance-proxied request must be visible to the drain's in-flight wait.
+    ///
+    /// The defect: only the per-request activation tunnel counted, so
+    /// `stop_maintenance_drained` could kill the engine under a retry that was
+    /// mid-flight, turning one request into a transport error that then looked like
+    /// a network fault. The count is now taken around the request itself.
+    ///
+    /// Fails if `while_in_flight` stops entering the guard (observed count equals
+    /// the pre-count), and the reader half fails if the guard leaks past the future.
+    #[tokio::test]
+    async fn a_counted_request_is_visible_to_the_drain() {
+        let _serialised = slot_guard().await;
+        let before = in_flight_count();
+        let observed = while_in_flight(async { in_flight_count() }).await;
+        assert_eq!(
+            observed,
+            before + 1,
+            "a request wrapped for the drain must be counted while it runs"
+        );
+        assert_eq!(
+            in_flight_count(),
+            before,
+            "the count must return to its prior value when the request ends"
+        );
+    }
+
+    /// Every maintenance-retried request site must be wrapped, not just one.
+    ///
+    /// Structural: the four sites are in four files and a behavioural test cannot
+    /// see whether a fifth is added later without the wrapper. The sources are
+    /// embedded so the assertion is about the code this crate ships.
+    #[test]
+    fn every_retry_site_counts_its_request_in_flight() {
+        // `retry.client()` is the maintenance-proxied client at each site (the
+        // direct attempt uses `hub_client`/`direct`), so one of each per file is the
+        // invariant: every maintenance retry send is wrapped.
+        for (file, source) in [
+            ("activation.rs", include_str!("activation.rs")),
+            ("heartbeat.rs", include_str!("heartbeat.rs")),
+            ("update/apply.rs", include_str!("update/apply.rs")),
+            ("probe.rs", include_str!("probe.rs")),
+        ] {
+            let retry_sends = source.matches("retry.client()").count();
+            let wrapped = source.matches("while_in_flight(").count();
+            assert_eq!(
+                wrapped, retry_sends,
+                "{file}: {retry_sends} retry request(s) but {wrapped} wrapped in while_in_flight — an \
+                 uncounted request can be killed by a handover drain"
+            );
+        }
     }
 
     /// The direct-path gate must not sample the slot through the

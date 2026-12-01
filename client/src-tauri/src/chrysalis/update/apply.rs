@@ -411,7 +411,7 @@ async fn retry_download_over_maintenance(
         target: "chrysalis::activation_tunnel",
         "the direct update download produced no response; retrying through the maintenance tunnel"
     );
-    let sent = retry.client().get(url).send().await;
+    let sent = crate::chrysalis::activation_tunnel::while_in_flight(retry.client().get(url).send()).await;
     if !crate::chrysalis::activation_tunnel::log_retry_outcome(&sent) {
         return Err(anyhow::anyhow!(
             "could not reach {url} directly ({error:#}), and the maintenance tunnel also failed"
