@@ -4,7 +4,7 @@
 audience:    builder
 status:      live
 authoritative-for: the disposition of every defect found in the 2026-12-01 audit, and nothing else
-verified-against: the tree at commit 1beabed (this round's last fix) plus the runs recorded per row
+verified-against: the tree at the end of the 2026-12-01 audit, plus the runs recorded per row (commit hashes are in each FIXED row)
 ```
 
 One row per defect. A row is a defect only if it is a divergence between what the code
@@ -43,14 +43,15 @@ row to add to it.
 
 | L-017 | S2 | `activation_tunnel.rs::start_with` | The config (which carries the key) was written before `engine_path` and `spawn`, so any `?` between the write and the `Tunnel` construction left the file with no owner to remove it — L-014 fixed only the success path. | FIXED (4a740a6) | Observed failing: emptying `StagedConfig::drop` fails `an_unadopted_staged_config_is_removed` — `an engine that never started must not leave its config (and key) on disk`. Now passing: green, and the adopted half still asserts the file is kept for its `Tunnel` to own. Found in Phase 5 while auditing L-014. | `an_unadopted_staged_config_is_removed` | — |
 ## Rows by disposition
+| L-018 | S3 | `activation_tunnel.rs::InFlight` doc | Said it marks a request "using the maintenance engine", but its other caller (`post`) uses `tunnel_slot`, a different engine — so `stop_maintenance_drained` also waits for a request that does not use the engine it stops. | FIXED (comment only) | The comment now states that both engines share the counter and why that is the safe direction. Behaviour is unchanged and conservative. **No run can observe a comment**, so this row's evidence is the two slot sites read this round: `post` → `endpoint()` → `tunnel_slot` (`activation_tunnel.rs`), drain → `maintenance_slot` (`stop_maintenance_drained`). | none — prose; reason stated | `grep -n "tunnel_slot()" activation_tunnel.rs` and `grep -n "maintenance_slot()" activation_tunnel.rs`; a reader confirms the two engines in seconds. |
 
 | Disposition | Count | IDs |
 |---|---|---|
-| FIXED | 12 | L-001, L-003, L-004, L-006, L-007, L-008, L-009, L-011, L-012, L-013, L-014, L-017 |
+| FIXED | 13 | L-001, L-003, L-004, L-006, L-007, L-008, L-009, L-011, L-012, L-013, L-014, L-017, L-018 |
 | NOT-A-DEFECT | 5 | L-002, L-005, L-010, L-015, L-016 |
 | WONTFIX | 0 | — |
 | UNPROVABLE | 0 | — |
-| **Total** | **17** | |
+| **Total** | **18** | |
 
 (Counts recomputed from the table at the end of this round; see the report for the
 reconciliation. L-012 shares its commit with L-011 — one mechanism, one revert unit —

@@ -1912,11 +1912,21 @@ fn in_flight_count() -> usize {
     in_flight_counter().load(std::sync::atomic::Ordering::SeqCst)
 }
 
-/// Marks one request as using the maintenance engine, for the life of the guard.
+/// Marks one request as in flight for a handover, for the life of the guard.
 ///
 /// A guard rather than a pair of calls: an early `return` or a `?` in the request
 /// path would otherwise leak the count, and a leaked count means the drain waits
 /// for its full timeout on every handover.
+///
+/// **Both engines are counted.** The per-request activation tunnel (`post`, which
+/// uses `tunnel_slot`) and the maintenance retries (`while_in_flight`, which use
+/// the engine in `maintenance_slot`) share this counter, so
+/// `stop_maintenance_drained` also waits for an activation request that does not
+/// use the engine it is stopping. That is the safe direction — a slightly longer
+/// handover, never a request cut short — and it is deliberate rather than an
+/// oversight; separating the counters would be a second lifecycle to keep in step.
+/// The earlier wording here said "using the maintenance engine", which was false of
+/// the `post` caller.
 pub(crate) struct InFlight;
 
 impl InFlight {
