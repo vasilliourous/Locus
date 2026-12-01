@@ -41,15 +41,16 @@ row to add to it.
 | L-015 | S3 | `probe.rs:459`, `probe.rs:486` `response.text().await.unwrap_or_default()` | A body-read error is replaced by an empty string. | NOT-A-DEFECT | Does not change a decision. The status is what the caller acts on, and an empty body reaches the parser whose failure is reported (`serde_json::from_str` → "the hub returned an unexpected probe shape"). The equivalent read on the activation-tunnel path (`activation_tunnel.rs`) uses `with_context` and propagates, so the two paths do not disagree about a parseable answer. | none | — |
 | L-016 | S3 | `update/poll.rs:236` `let _ = clear_update_offer().await` | A failed clear of a spent offer is swallowed. | NOT-A-DEFECT | The clear runs on every poll in which nothing is installable (`Ok(None)` arm), so a failure is retried on the next poll; the only cost is one extra prompt cycle, and the preceding `logging!` line records the decision. No state is corrupted. | none | — |
 
+| L-017 | S2 | `activation_tunnel.rs::start_with` | The config (which carries the key) was written before `engine_path` and `spawn`, so any `?` between the write and the `Tunnel` construction left the file with no owner to remove it — L-014 fixed only the success path. | FIXED (4a740a6) | Observed failing: emptying `StagedConfig::drop` fails `an_unadopted_staged_config_is_removed` — `an engine that never started must not leave its config (and key) on disk`. Now passing: green, and the adopted half still asserts the file is kept for its `Tunnel` to own. Found in Phase 5 while auditing L-014. | `an_unadopted_staged_config_is_removed` | — |
 ## Rows by disposition
 
 | Disposition | Count | IDs |
 |---|---|---|
-| FIXED | 11 | L-001, L-003, L-004, L-006, L-007, L-008, L-009, L-011, L-012, L-013, L-014 |
+| FIXED | 12 | L-001, L-003, L-004, L-006, L-007, L-008, L-009, L-011, L-012, L-013, L-014, L-017 |
 | NOT-A-DEFECT | 5 | L-002, L-005, L-010, L-015, L-016 |
 | WONTFIX | 0 | — |
 | UNPROVABLE | 0 | — |
-| **Total** | **16** | |
+| **Total** | **17** | |
 
 (Counts recomputed from the table at the end of this round; see the report for the
 reconciliation. L-012 shares its commit with L-011 — one mechanism, one revert unit —
