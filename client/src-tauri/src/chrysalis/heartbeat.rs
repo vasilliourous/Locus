@@ -559,9 +559,9 @@ pub async fn beat(credential: &Credential, fingerprint: &str) -> BeatOutcome {
                     Err(tunnel_error) => {
                         return BeatOutcome::Unreachable {
                             reason: format!(
-                                "could not reach the hub directly ({}); the activation tunnel also \
-                                 failed ({tunnel_error:#})",
-                                describe_beat_chain(&error)
+                                "could not reach the hub directly ({}); {}",
+                                describe_beat_chain(&error),
+                                crate::chrysalis::activation_tunnel::did_not_carry(&format!("{tunnel_error:#}"))
                             ),
                         };
                     }

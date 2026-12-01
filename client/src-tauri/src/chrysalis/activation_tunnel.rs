@@ -2221,6 +2221,20 @@ fn admit(prefer: bool, warm: Option<String>, draining: bool) -> Option<String> {
     warm
 }
 
+/// How a caller reports an activation-tunnel call that did not deliver.
+///
+/// Says what happened — the tunnel did not carry the call — rather than what might
+/// have happened. `post` refuses **before sending** in two ordinary states: the
+/// session has already spent its attempts, or the call was made when a previous
+/// one failed. The callers used to append "the activation tunnel was tried as well
+/// and also failed", which is false in that case and turns a client-side refusal
+/// into a second blocked route in the same sentence. The tunnel's own error text
+/// is appended unchanged, so the reason still arrives.
+#[must_use]
+pub fn did_not_carry(tunnel_error: &str) -> String {
+    format!("the activation tunnel did not carry it: {tunnel_error}")
+}
+
 /// Whether this failure is one the maintenance route should carry.
 ///
 /// The single predicate the three call sites share, so the rule cannot drift
@@ -3208,6 +3222,32 @@ mod tests {
         assert!(
             maintenance_slot().lock().await.is_none(),
             "the dead handle must be removed from the slot"
+        );
+    }
+
+    /// A tunnel that refused before sending is not reported as one that failed.
+    ///
+    /// `post` returns "the activation tunnel already failed once in this session,
+    /// so it was not retried" without sending anything. The callers used to append
+    /// "was tried as well and also failed", which is false for that case and reads
+    /// to a student as a second blocked route.
+    #[test]
+    fn a_tunnel_that_refused_before_sending_is_not_reported_as_having_failed() {
+        let refusal = "the activation tunnel already failed once in this session, so it was not retried";
+        let text = did_not_carry(refusal);
+        assert!(
+            text.contains("did not carry"),
+            "the sentence must state the outcome, not an attempt: {text}"
+        );
+        for claim in ["also failed", "tried as well"] {
+            assert!(
+                !text.contains(claim),
+                "{claim:?} attributes a failure to a call that was never sent: {text}"
+            );
+        }
+        assert!(
+            text.contains(refusal),
+            "the tunnel's own reason must still reach the reader: {text}"
         );
     }
 

@@ -428,22 +428,23 @@ where
             if failure.retryable_over_tunnel() && crate::chrysalis::activation_tunnel::activation_tunnel_available() {
                 tracing::warn!(
                     target: "chrysalis::activation_tunnel",
-                    "the direct connection to the hub was reset; retrying {path} through the activation tunnel"
+                    "the direct connection to the hub was reset; trying {path} through the activation tunnel"
                 );
                 match crate::chrysalis::activation_tunnel::post(path, &body, crate::chrysalis::hub::Timeout::Activation)
                     .await
                 {
                     Ok(value) => return Ok(value),
                     Err(tunnel_error) => {
-                        // Both routes failed. Report the ORIGINAL cause with the
-                        // tunnel attempt attached, because the direct failure is
-                        // what the student's network did and the tunnel failure is
-                        // usually a consequence of the same policy.
+                        // The tunnel did not carry it. That is true whether it was
+                        // attempted and failed or refused before sending (its own
+                        // error says which); "was tried as well and also failed"
+                        // was false for the refusal and named a second blocked
+                        // route that was never tested.
                         return Err(anyhow::anyhow!(
-                            "could not reach the Chrysalis hub at {url}: {}.{} The activation tunnel was \
-                             tried as well and also failed: {tunnel_error:#}",
+                            "could not reach the Chrysalis hub at {url}: {}.{} {}",
                             describe_chain(&error),
                             failure.remedy().map(|remedy| format!(" {remedy}")).unwrap_or_default(),
+                            crate::chrysalis::activation_tunnel::did_not_carry(&format!("{tunnel_error:#}")),
                         ));
                     }
                 }
