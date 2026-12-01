@@ -866,22 +866,34 @@ const TUNNEL_MAX_ATTEMPTS: u8 = 3;
 /// typo. Both are allowed to differ.
 const TUNNEL_RETRY_BACKOFF: Duration = Duration::from_secs(20);
 
-fn tunnel_already_failed() -> bool {
-    // `try_lock` so this stays callable from a non-async context and never blocks a
-    // request behind another. A contended lock means another call is mid-failure,
-    // which is itself a reason to answer "yes, it has failed".
-    let Ok(state) = tunnel_failure_state().try_lock() else {
-        return true;
-    };
-    let (attempts, last) = *state;
+/// Whether this session has already spent its tunnel attempts.
+///
+/// # Why this waits instead of using `try_lock` (2026-12-01)
+///
+/// It used to answer `true` whenever the lock was contended, on the reasoning
+/// that another call being mid-failure is "itself a reason to answer yes". That
+/// reasoning is wrong in the direction that matters: the other call has not
+/// recorded anything yet, and the caller's own request may be the first failure.
+/// The result was a **false refusal** — "the activation tunnel already failed
+/// once in this session" for a session with no recorded failure at all. A
+/// contended counter is not evidence of anything.
+///
+/// Waiting is free here: `post` is the only caller and it is already async, so the
+/// wait is a scheduler yield behind a two-field write, not a blocked thread.
+async fn tunnel_already_failed() -> bool {
+    let (attempts, last) = *tunnel_failure_state().lock().await;
     attempts >= TUNNEL_MAX_ATTEMPTS && last.elapsed() < TUNNEL_RETRY_BACKOFF
 }
 
-fn remember_tunnel_failure() {
-    if let Ok(mut state) = tunnel_failure_state().try_lock() {
-        state.0 = state.0.saturating_add(1);
-        state.1 = Instant::now();
-    }
+/// Records one failed attempt.
+///
+/// Waits for the lock rather than skipping the write on contention: a dropped
+/// increment makes the cap under-count, so a network refusing the tunnel gets more
+/// attempts than `TUNNEL_MAX_ATTEMPTS` says.
+async fn remember_tunnel_failure() {
+    let mut state = tunnel_failure_state().lock().await;
+    state.0 = state.0.saturating_add(1);
+    state.1 = Instant::now();
 }
 
 /// Clears the failure count after a call that succeeded.
@@ -891,11 +903,12 @@ fn remember_tunnel_failure() {
 /// a Wi-Fi change — would eventually disable the tunnel for a network that had been
 /// working. Resetting on success makes the cap mean "three in a row", which is the
 /// thing that actually indicates a broken network.
-fn forget_tunnel_failure() {
-    if let Ok(mut state) = tunnel_failure_state().try_lock() {
-        state.0 = 0;
-        state.1 = Instant::now();
-    }
+async fn forget_tunnel_failure() {
+    // A dropped reset is the worse direction: the counter would keep climbing past
+    // the cap for a route that is working, and the cap would then disable it.
+    let mut state = tunnel_failure_state().lock().await;
+    state.0 = 0;
+    state.1 = Instant::now();
 }
 
 /// How long a running bootstrap engine is kept for the next call.
@@ -1073,8 +1086,8 @@ pub(crate) fn preference_guard() -> std::sync::MutexGuard<'static, ()> {
 /// [`forget_prefer_maintenance_for_tests`] exists: the state is process-wide and
 /// `cargo test` shares one process across concurrent tests.
 #[cfg(test)]
-pub(crate) fn clear_tunnel_failures_for_tests() {
-    forget_tunnel_failure();
+pub(crate) async fn clear_tunnel_failures_for_tests() {
+    forget_tunnel_failure().await;
 }
 
 /// Clears the preference. **Tests only.**
@@ -2216,7 +2229,7 @@ where
     T: DeserializeOwned,
     B: Serialize + Sync,
 {
-    if tunnel_already_failed() {
+    if tunnel_already_failed().await {
         return Err(anyhow!(
             "the activation tunnel already failed once in this session, so it was not retried"
         ));
@@ -2257,7 +2270,7 @@ where
             // retry that reuses it would retry the same broken SOCKS listener. The
             // network has not changed, so neither should the process we dial
             // through.
-            remember_tunnel_failure();
+            remember_tunnel_failure().await;
             drop_warm_engine().await;
             return Err(error)
                 .with_context(|| format!("could not reach the hub through the activation tunnel ({url})"));
@@ -2274,7 +2287,7 @@ where
     // transport. Clearing the count is what makes the cap mean "three IN A ROW":
     // without it the failures accumulate across a whole session and eventually
     // disable a route that has been working.
-    forget_tunnel_failure();
+    forget_tunnel_failure().await;
 
     serde_json::from_str(&text).with_context(|| {
         format!("the activation tunnel returned something that is not a Chrysalis response ({status}): {text}")
@@ -3373,12 +3386,12 @@ mod tests {
     async fn a_first_failure_does_not_disable_the_tunnel_for_the_session() {
         // Serialised: this touches the process-wide failure counter.
         let _serialised = slot_guard().await;
-        clear_tunnel_failures_for_tests();
+        clear_tunnel_failures_for_tests().await;
 
-        assert!(!tunnel_already_failed(), "a fresh session must be able to try");
-        remember_tunnel_failure();
+        assert!(!tunnel_already_failed().await, "a fresh session must be able to try");
+        remember_tunnel_failure().await;
         assert!(
-            !tunnel_already_failed(),
+            !tunnel_already_failed().await,
             "one failure must not disable the tunnel — a mistyped code would lock out the \
              correction the student types next"
         );
@@ -3386,17 +3399,17 @@ mod tests {
         // Reaching the cap DOES disable it, so a refusing network cannot spawn an
         // engine per heartbeat for the life of the session.
         for _ in 1..TUNNEL_MAX_ATTEMPTS {
-            remember_tunnel_failure();
+            remember_tunnel_failure().await;
         }
         assert!(
-            tunnel_already_failed(),
+            tunnel_already_failed().await,
             "reaching TUNNEL_MAX_ATTEMPTS must stop the retries"
         );
 
         // And a success re-opens it, so the cap cannot accumulate across a session.
-        forget_tunnel_failure();
+        forget_tunnel_failure().await;
         assert!(
-            !tunnel_already_failed(),
+            !tunnel_already_failed().await,
             "a successful call must clear the count, or three failures spread over a day would \
              eventually disable a working route"
         );
@@ -3816,6 +3829,46 @@ mod tests {
             "the budget of {MAINTENANCE_START_ATTEMPTS} must be exhaustible"
         );
         clear_failed_starts();
+    }
+
+    /// A contended failure counter must not be read as "this session has failed".
+    ///
+    /// The defect: `try_lock` was used for a *decision*, and contention answered
+    /// `true` — so a request arriving while another was recording a failure was
+    /// refused with "already failed once in this session", for a session whose
+    /// counter was zero. This test holds the lock, then asks.
+    ///
+    /// Fails against the `try_lock` shape (returns `true`); passes against the
+    /// waiting read (returns `false` after the guard is released).
+    #[tokio::test]
+    async fn a_contended_failure_counter_is_not_a_failure() {
+        let _serialised = slot_guard().await;
+        clear_tunnel_failures_for_tests().await;
+
+        let (held_tx, held_rx) = tokio::sync::oneshot::channel();
+        let holder = tokio::spawn(async move {
+            let guard = tunnel_failure_state().lock().await;
+            let _ = held_tx.send(());
+            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+            drop(guard);
+        });
+        held_rx.await.expect("the holder must take the counter first");
+
+        let started = Instant::now();
+        let refused = tunnel_already_failed().await;
+        let waited = started.elapsed();
+
+        assert!(
+            !refused,
+            "contention is not evidence that the session has spent its attempts; a zero \
+             counter must read as zero"
+        );
+        assert!(
+            waited >= std::time::Duration::from_millis(50),
+            "the read must have waited for the guard ({waited:?}), not answered from the \
+             contention itself"
+        );
+        holder.await.expect("holder task");
     }
 
     /// A response WITH a status is not a transport failure: the hub answered, so
