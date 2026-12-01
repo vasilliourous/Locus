@@ -2098,8 +2098,27 @@ fn gated_proxy(prefer: bool) -> Option<String> {
     // process the two branches returned `None` either way, so an assertion here
     // passed whether or not the gate existed. `admit` takes the proxy as a value
     // so the gate itself can be exercised without an engine.
-    let warm = maintenance_proxy();
-    admit(prefer, warm, is_draining())
+    let Some((warm, draining)) = admitting_snapshot() else {
+        // Contended. This accessor is deliberately non-blocking (its callers are
+        // synchronous routing checks); a holder is mid-start or mid-drain, and the
+        // honest answer for one request is "use direct", not "block the caller".
+        return None;
+    };
+    admit(prefer, warm, draining)
+}
+
+/// The drain flag and the warm proxy, sampled in one acquisition.
+///
+/// Read separately — `maintenance_proxy()` then `is_draining()` — a drain starting
+/// between the two is invisible to the second read, and the gate admits a request
+/// to a listener the drain is about to kill: a transport error that then looks like
+/// a network fault. `stop_maintenance_drained` sets the flag under this same lock,
+/// so one acquisition is what makes the pair consistent.
+///
+/// `None` means the slot was contended and nothing was sampled.
+fn admitting_snapshot() -> Option<(Option<String>, bool)> {
+    let slot = maintenance_slot().try_lock().ok()?;
+    Some((slot.as_ref().map(Tunnel::proxy_address), is_draining()))
 }
 
 /// The gate, as a pure function of its three inputs.
@@ -2981,6 +3000,40 @@ mod tests {
         assert_ne!(
             FREE_TIER_PORT, TUNNEL_PORT,
             "the two tunnels must not collide on one listener"
+        );
+    }
+
+    /// The direct-path gate must not sample the slot through the
+    /// contention-as-state accessor, and must not read the drain flag separately
+    /// from it.
+    ///
+    /// Structural, because the two shapes differ only inside a window no test can
+    /// arrange: `maintenance_proxy()` is `try_lock`-based by design, and pairing it
+    /// with a separate `is_draining()` leaves the pair inconsistent by exactly one
+    /// lock acquisition. The invariant is stated where the gate is written.
+    ///
+    /// **Shown failing:** restore `let warm = maintenance_proxy();` and
+    /// `admit(prefer, warm, is_draining())` and this fails.
+    #[test]
+    fn the_direct_gate_samples_the_slot_and_the_drain_flag_together() {
+        let source = include_str!("activation_tunnel.rs");
+        let body = source
+            .split("fn gated_proxy(prefer: bool) -> Option<String> {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("the gate must exist");
+        assert!(
+            body.contains("admitting_snapshot()"),
+            "the gate must sample the slot and drain flag in one acquisition"
+        );
+        assert!(
+            !body.contains("maintenance_proxy()"),
+            "`maintenance_proxy()` answers 'is one warm right now' from a `try_lock`; pairing \
+             it with a separate drain read leaves the two inconsistent"
+        );
+        assert!(
+            !body.contains("is_draining()"),
+            "the drain flag must be read inside `admitting_snapshot`, not beside it"
         );
     }
 
