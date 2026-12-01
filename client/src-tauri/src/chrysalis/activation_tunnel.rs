@@ -257,6 +257,33 @@ pub struct Tunnel {
     config: std::path::PathBuf,
 }
 
+/// Drops a held engine whose process has exited, and answers with a live route.
+///
+/// The one place the slot is read, so no caller can hand out a dead handle. The
+/// engine is a separate process the app does not supervise, so in a background run
+/// it can die unseen (killed, OOM, suspend/resume).
+///
+/// Erring towards "dead" is deliberate: a handle with no child is a test fixture
+/// and counts as alive, and anything else — an exited child, or a status that
+/// cannot be read — counts as dead. Starting a replacement for an engine that was
+/// alive costs one 60 MB load; handing out one that is not costs the diagnosis,
+/// because the request fails instantly against a closed loopback port and is
+/// reported to the student as a blocked network.
+fn prune_dead(slot: &mut Option<Tunnel>) -> Option<String> {
+    let dead = slot.as_mut().is_some_and(|tunnel| match tunnel.child.as_mut() {
+        None => false,
+        Some(child) => !matches!(child.try_wait(), Ok(None)),
+    });
+    if dead {
+        tracing::warn!(
+            target: "chrysalis::activation_tunnel",
+            "the held maintenance engine has exited; dropping it so the next attempt starts a live one"
+        );
+        *slot = None;
+    }
+    slot.as_ref().map(Tunnel::proxy_address)
+}
+
 impl Drop for Tunnel {
     fn drop(&mut self) {
         if let Some(mut child) = self.child.take() {
@@ -1133,8 +1160,8 @@ pub fn forget_prefer_maintenance_for_tests() {
 /// "use direct", not as an error.
 #[must_use]
 pub fn maintenance_proxy() -> Option<String> {
-    let slot = maintenance_slot().try_lock().ok()?;
-    slot.as_ref().map(Tunnel::proxy_address)
+    let mut slot = maintenance_slot().try_lock().ok()?;
+    prune_dead(&mut slot)
 }
 
 /// The maintenance engine's SOCKS URL, **starting one if none is warm.**
@@ -1183,13 +1210,9 @@ pub async fn maintenance_proxy_or_start() -> Result<String, NoRoute> {
     // first, then waits unheld). `a_reader_queues_behind_the_slot_and_is_not_starved`
     // pins it.
     let (draining, warm) = {
-        let slot = maintenance_slot().lock().await;
+        let mut slot = maintenance_slot().lock().await;
         let draining = is_draining();
-        let warm = if draining {
-            None
-        } else {
-            slot.as_ref().map(Tunnel::proxy_address)
-        };
+        let warm = if draining { None } else { prune_dead(&mut slot) };
         (draining, warm)
     };
 
@@ -1274,8 +1297,8 @@ async fn start_and_hold() -> Result<String, NoRoute> {
     // invisible to the second read and this path returned a proxy for an engine the
     // drain was about to kill.
     let (draining, warm) = {
-        let slot = maintenance_slot().lock().await;
-        (is_draining(), slot.as_ref().map(Tunnel::proxy_address))
+        let mut slot = maintenance_slot().lock().await;
+        (is_draining(), prune_dead(&mut slot))
     };
     decide_after_start(draining, warm)
 }
@@ -1319,8 +1342,8 @@ fn decide_after_start(draining: bool, warm: Option<String>) -> Result<String, No
 /// exact cost this refusal list exists to avoid.
 async fn refusal_to_start() -> Option<String> {
     let (warm, draining) = {
-        let slot = maintenance_slot().lock().await;
-        (slot.is_some(), is_draining())
+        let mut slot = maintenance_slot().lock().await;
+        (prune_dead(&mut slot).is_some(), is_draining())
     };
     if warm {
         return Some("an engine is already warm; not starting a second".to_owned());
@@ -2165,8 +2188,8 @@ fn gated_proxy(prefer: bool) -> Option<String> {
 ///
 /// `None` means the slot was contended and nothing was sampled.
 fn admitting_snapshot() -> Option<(Option<String>, bool)> {
-    let slot = maintenance_slot().try_lock().ok()?;
-    Some((slot.as_ref().map(Tunnel::proxy_address), is_draining()))
+    let mut slot = maintenance_slot().try_lock().ok()?;
+    Some((prune_dead(&mut slot), is_draining()))
 }
 
 /// The gate, as a pure function of its three inputs.
@@ -3089,6 +3112,103 @@ mod tests {
             "an adopted config belongs to its Tunnel, which owns removing it"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A held engine whose process has exited must be dropped, not offered as a
+    /// route.
+    ///
+    /// This is the background failure shape: the engine is a child process the app
+    /// does not supervise, so it can die unseen (killed, OOM, suspend/resume). The
+    /// slot then held a handle to a dead loopback port, `refusal_to_start` called it
+    /// "already warm" and refused to start a live one, and the retry dialled the
+    /// dead port — failing instantly and being reported as a blocked network.
+    ///
+    /// Deterministic: the child is spawned and reaped, so its exit status is
+    /// recorded without any sleep.
+    ///
+    /// **Shown failing:** make `prune_dead` ignore liveness and this fails on the
+    /// first assertion.
+    #[test]
+    fn a_dead_engine_is_dropped_rather_than_offered_as_a_route() {
+        let mut exited = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+            .arg("--chrysalis-test-child-that-exits")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn the test binary with an unknown argument so it exits at once");
+        exited.wait().expect("reap it so its exit status is recorded");
+
+        let mut slot = Some(Tunnel {
+            child: Some(exited),
+            forward_port: 19999,
+            config: std::path::PathBuf::new(),
+        });
+        assert_eq!(
+            prune_dead(&mut slot),
+            None,
+            "an exited engine must not be offered as a route"
+        );
+        assert!(
+            slot.is_none(),
+            "the dead handle must be dropped, not merely skipped — otherwise `refusal_to_start` \
+             keeps calling it 'already warm' and no live engine is ever started"
+        );
+
+        let mut fixture = Some(Tunnel {
+            child: None,
+            forward_port: 19999,
+            config: std::path::PathBuf::new(),
+        });
+        assert_eq!(
+            prune_dead(&mut fixture).as_deref(),
+            Some("socks5h://127.0.0.1:19999"),
+            "a fixture with no child is a live route"
+        );
+    }
+
+    /// The reported symptom, reproduced at the seam: a dead held engine must not
+    /// produce a client, so the caller cannot report a blocked network.
+    ///
+    /// Pre-fix, `maintenance_proxy_or_start` returned `Ok(proxy)` for the dead
+    /// handle, `hub_client_for_retry` built a client bound to a loopback port
+    /// nothing listens on, the request failed instantly, and the probe/activation
+    /// path reported "the free tunnel failed too ... your network is blocking
+    /// both" — a client fault reported as censorship.
+    ///
+    /// Hermetic in a build with no free-tier key: pruning leaves the slot cold, and
+    /// `NoRoute::NoKey` is returned without spawning anything.
+    #[tokio::test]
+    async fn a_dead_engine_never_becomes_a_client() {
+        if maintenance_tunnel_available() {
+            return;
+        }
+        let _serialised = slot_guard().await;
+        stop_maintenance().await;
+
+        let mut exited = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+            .arg("--chrysalis-test-child-that-exits")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn a child that exits at once");
+        exited.wait().expect("reap it");
+        *maintenance_slot().lock().await = Some(Tunnel {
+            child: Some(exited),
+            forward_port: 19999,
+            config: std::path::PathBuf::new(),
+        });
+
+        let outcome = hub_client_for_retry("https://hub.example.org", crate::chrysalis::hub::Timeout::Activation).await;
+        assert_eq!(
+            outcome.err(),
+            Some(NoRoute::NoKey),
+            "a dead engine must be pruned, so the caller is told no route was formed rather than \
+             handed a proxy to a dead port and left to report a blocked network"
+        );
+        assert!(
+            maintenance_slot().lock().await.is_none(),
+            "the dead handle must be removed from the slot"
+        );
     }
 
     /// The generated config must not outlive the engine that read it: it carries the
