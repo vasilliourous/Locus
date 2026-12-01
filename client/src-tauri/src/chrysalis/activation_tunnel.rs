@@ -1246,24 +1246,30 @@ async fn start_and_hold() -> Result<String, NoRoute> {
     }
     // `warm_maintenance` answers true during a drain too (the engine is still warm,
     // and its refusal arm answers "does a route exist"), so the flag is re-read
-    // after the await it could have changed during.
-    if is_draining() {
+    // after the await it could have changed during. The flag and the slot are read
+    // in ONE acquisition: read separately, a drain starting between them was
+    // invisible to the second read and this path returned a proxy for an engine the
+    // drain was about to kill.
+    let (draining, warm) = {
+        let slot = maintenance_slot().lock().await;
+        (is_draining(), slot.as_ref().map(Tunnel::proxy_address))
+    };
+    decide_after_start(draining, warm)
+}
+
+/// The decision once a start has been awaited, as a pure function of its inputs.
+///
+/// Separated from [`start_and_hold`] so every combination is testable: the sampling
+/// above is a single locked read and has no state a test can arrange, but the
+/// decision it feeds does, and a missing drain arm here is exactly the defect that
+/// lets a request reach a listener a handover is stopping.
+fn decide_after_start(draining: bool, warm: Option<String>) -> Result<String, NoRoute> {
+    if draining {
         return Err(NoRoute::Draining);
     }
-    // Read with a wait, not through `maintenance_proxy`'s `try_lock`: this caller
-    // has just awaited a start and its answer is shown to the user, so a momentary
-    // lock holder must not become "the engine could not be started".
-    //
-    // `warm_maintenance` answering true means a route exists (it returns
-    // `maintenance_proxy().is_some()` on every refusal and the start's result
-    // otherwise), so an empty slot here is a start that produced no engine — the
-    // same state as a failed start, and nothing was sent either way.
-    maintenance_slot()
-        .lock()
-        .await
-        .as_ref()
-        .map(Tunnel::proxy_address)
-        .ok_or(NoRoute::StartFailed)
+    // An empty slot after a start that reported success is a start that produced no
+    // engine — the same state as a failed start, and nothing was sent either way.
+    warm.ok_or(NoRoute::StartFailed)
 }
 
 /// Why the maintenance engine must not be started right now, if it must not.
@@ -2975,6 +2981,35 @@ mod tests {
         assert_ne!(
             FREE_TIER_PORT, TUNNEL_PORT,
             "the two tunnels must not collide on one listener"
+        );
+    }
+
+    /// Every decision after a start, including the two a drain can produce.
+    ///
+    /// Fails if the drain arm is removed from `decide_after_start`: row one would
+    /// return `Ok(proxy)` for a listener a handover is about to stop.
+    #[test]
+    fn the_post_start_decision_never_admits_a_draining_engine() {
+        let proxy = "socks5h://127.0.0.1:19999".to_owned();
+        assert_eq!(
+            decide_after_start(true, Some(proxy.clone())).err(),
+            Some(NoRoute::Draining),
+            "a drain refuses even a warm engine"
+        );
+        assert_eq!(
+            decide_after_start(true, None).err(),
+            Some(NoRoute::Draining),
+            "a drain is reported as a drain, not as a failed start"
+        );
+        assert_eq!(
+            decide_after_start(false, Some(proxy.clone())),
+            Ok(proxy),
+            "a warm engine with no drain is the route"
+        );
+        assert_eq!(
+            decide_after_start(false, None).err(),
+            Some(NoRoute::StartFailed),
+            "an empty slot after a start is a failed start"
         );
     }
 
