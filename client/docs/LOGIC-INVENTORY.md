@@ -192,12 +192,29 @@ cannot verify the hub's chain (anchored at `ISRG Root X2`) and reports it as
 | Platform store first | Honours operator-installed roots and corporate proxies a compiled-in list cannot know about |
 | Bundled `webpki-roots` fallback | Ships with the binary, so it needs no OS update; only a **certificate** failure swaps to it |
 | Transport failures are not remembered | A school network dropping one packet must not pin the process to one store for the session |
-| `no_proxy()` | The hub is reached directly — routing it through the tunnel would make activation depend on the Core the entitlement is meant to start |
+| `no_proxy()` | On the **plan** path the hub is reached directly — routing it through the tunnel would make activation depend on the Core the entitlement is meant to start. `hub_client_for_retry` is the deliberate exception: it builds a client bound to the free tunnel's loopback proxy, which is the one route a device that cannot reach the hub's name has |
 | Per-call `Timeout` | Activation 30 s, heartbeat 15 s, download 600 s; the difference is deliberate and named |
 
 Guarded by `check-consistency.sh` §36, which fails if a hub-facing module builds
 its own client, if the bundled fallback disappears, or if the TLS config stops
 naming its crypto provider.
+
+**Constructors, and the one that may fail (2026-12-01).** Four exist, and which
+one a caller may use is a decision, not a convenience:
+
+| Constructor | Answers | May a caller treat `Ok` as "a route exists"? |
+|---|---|---|
+| `client_with_proxy(hub, timeout, None)` | a **direct** client | no — `None` is direct by definition |
+| `client_with_proxy(hub, timeout, Some(proxy))` | a client, **falling back to direct** if the proxy cannot be built | no |
+| `try_client_with_proxy(hub, timeout, proxy)` | a proxied client, or `Err` | yes |
+| `hub_client_for_retry` (`activation_tunnel.rs`) | `Ok(client)` or `Err(NoRoute)` | yes, and it uses `try_` for exactly this reason |
+
+The fallback in row 2 is documented behaviour for `hub_client_for`, whose
+*primary* route is direct; it is wrong for a retry, where a silent fall back to
+direct is how a route that was never formed came out of the client as "the route
+failed". Guard: `the_retry_constructor_cannot_build_a_direct_client`. The
+sentences for each `NoRoute` state live on the variant, not at the call sites —
+see [`../../docs/reference/MAINTENANCE-TUNNEL.md`](../../docs/reference/MAINTENANCE-TUNNEL.md) §6.
 
 ---
 

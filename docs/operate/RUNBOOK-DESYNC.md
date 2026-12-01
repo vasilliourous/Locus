@@ -116,14 +116,18 @@ wrong diagnosis.
 
 Concretely: it attempts the direct route, and on a transport failure
 (reset / refused / DNS / **silent timeout**) it retries once through the free
-tunnel, starting one if none is running. The two outcomes read differently and
-you should treat them differently:
+tunnel, starting one if none is running. The outcomes read differently and you
+should treat them differently — in particular, **"there was no route" is not
+"the route failed"**, and the four middle rows below are the client saying which.
+The exact sentences are enumerated in
+[`../reference/MAINTENANCE-TUNNEL.md`](../reference/MAINTENANCE-TUNNEL.md) §6.
 
 | The probe returns | What it means |
 |---|---|
 | a result | The device reaches the hub (possibly through the free tunnel — the app logs which) |
-| "could not be reached directly … the free tunnel failed too" | Their network blocks **both**. This is a network conversation, not a hub problem. |
-| "this build carries no free-tier key" | An old or stripped build. Check the version before blaming the network. |
+| "could not be reached directly … the free tunnel failed too … blocking both" | Their network blocks **both**. This is a network conversation, not a hub problem. |
+| "… so the second route was not tried" (any of the four forms) | The free tunnel was **not attempted**: no key in the build, the engine would not start, a handover was draining it, or the proxy handle was unusable. Read the clause after it — it names which. **Do not** treat this as a blocked network. |
+| "the free tunnel's engine on this computer had stopped … try again" | The failure was on the device, not the network: the local engine died and has been restarted. Ask for one more probe before anything else. |
 | "the hub did not answer: … certificate" | The hub **was** reached; this is a clock or certificate-store problem on the device. |
 
 > **The free tunnel is not always running.** It is deliberately stopped once the
@@ -135,6 +139,12 @@ you should treat them differently:
 > The exception is a device that carries **no free-tier key**, where no engine can
 > be started at all. The probe says so explicitly rather than pretending the
 > network is at fault.
+>
+> **Before 2026-12-01 both of those cases read as the second row**, "the free
+tunnel failed too … blocking both". If the report predates that date the
+> sentence is not evidence about the network; see
+> [`../reference/FIXES.md`](../reference/FIXES.md) "THE FREE TUNNEL WAS REPORTED
+> AS FAILED WHEN IT WAS NEVER TRIED".
 
 ---
 

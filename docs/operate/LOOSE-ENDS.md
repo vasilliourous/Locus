@@ -90,6 +90,7 @@ deployed hub, a real installed client, a real in-use code).
 | LE-315 | **Binding-key migration ordering** — the hook must ship with or before the client. | `STILL-OPEN.md` | wire | no | operator | OPEN-ASSIGNED | Follow the release order |
 | LE-316 | **The Windows update crash is instrumented, not proven fixed.** | `STILL-OPEN.md` | client | no | operator | OPEN-ASSIGNED | Field log |
 | LE-317 | **The Windows icon report is half proven.** | `STILL-OPEN.md` | client | no | operator | OPEN-ASSIGNED | Installer icon on Windows |
+| LE-318 | **A censored-network report is now reported honestly and still not shown fixed** — the 2026-12-01 work made "no route formed" distinguishable from "the route failed", but nothing has shown a connection succeeding where it previously failed. | `STILL-OPEN.md` "The censored-network report" | client | no | operator | OPEN-ASSIGNED | A support log plus one hand-driven engine run from that network (falsification register F1/F3 in [`../reference/MAINTENANCE-TUNNEL.md`](../reference/MAINTENANCE-TUNNEL.md) §8.3) |
 
 ---
 
@@ -151,7 +152,16 @@ deployed hub, a real installed client, a real in-use code).
    stopped page within one beat → console **Run session probe** shows
    "Override active" → **Mark in term** restores it. Then **Stop access…** with a
    reason and confirm the student sees that sentence.
-4. **Decide** the four redesign questions LE-204–207 if they are still live.
+4. **Take one support log from a filtered network** (closes LE-318's first half,
+   and rules two of the three candidates in the tunnel document in or out). A
+   release build on that network, then read, in order:
+   `[maintenance] engine started` / `tunnel bootstrap candidates candidates=…` /
+   `[hub] direct failed (no status)` / `retry via maintenance ok|failed` **or**
+   `no maintenance route could be formed`. The reading is in
+   [`../reference/MAINTENANCE-TUNNEL.md`](../reference/MAINTENANCE-TUNNEL.md) §8.
+   Nothing new needs building for this — which is what the 2026-12-01 work
+   changed about the log.
+5. **Decide** the four redesign questions LE-204–207 if they are still live.
    LE-201 (S1), LE-202 (Q1) and LE-203 (Q2) are already settled and built
    (§1 and §4 above): S1 ships as the request-only `probe_capable` flag, Q1 as
    the capability tile beside "Last seen", Q2 as bulk term/expiry with bulk

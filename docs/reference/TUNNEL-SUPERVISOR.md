@@ -157,6 +157,44 @@ each was invisible to a green test run.
    a working engine reported itself absent. It returns whether a **route exists**,
    not whether one was started.
 
+## 4b. The handover drain: what waits for what (2026-12-01)
+
+The drain and the request gate are one mechanism seen from two sides, and the
+2026-12-01 audit ([`../../DEFECTS.md`](../../DEFECTS.md) L-001, L-003, L-004,
+L-018) found each side holding a false picture of the other.
+
+**The drain counts requests, not engines — and it must see every retry.**
+`InFlight` was entered only by the per-request activation tunnel, so
+`stop_maintenance_drained`'s wait did not see a maintenance-proxied retry and
+could kill the engine under it. That turns one request into a transport error,
+which then looks like a network fault — the misreport this whole document exists
+to prevent. The count is now taken **around the request itself**, at all four
+retry sites (activation, heartbeat, update download, probe), by
+`while_in_flight`. It is a wrapper rather than a guard each caller adds by hand
+because a hand-added guard is exactly what one of the four sites would forget;
+`every_retry_site_counts_its_request_in_flight` asserts the count in the sources
+this crate ships.
+
+**Both engines share the counter, deliberately.** `post` sends through
+`tunnel_slot` (the per-request activation engine) while the drain stops
+`maintenance_slot`; the counter is shared, so the drain can wait for a request
+that does not use the engine it stops. That is the safe direction — a longer
+handover, never a shorter one — and it is stated in the code at the type, because
+the previous comment said the opposite in one word ("maintenance") and a reader
+would have believed it (L-018, comment only, no behaviour change).
+
+**A decision must sample both facts in one acquisition.** Both the post-start
+decision (`start_and_hold`) and the direct-path gate (`gated_proxy`) read
+`is_draining()` and the slot separately. `stop_maintenance_drained` sets the flag
+**under the slot lock**, so a drain beginning between the two reads was invisible
+to the second one and either path handed out a proxy for an engine about to be
+killed. Each is now one locked read feeding a pure function.
+
+The consequence for anyone changing this file: `TUNNEL_HOLD` decides *whether* to
+drain; the in-flight count and the single-acquisition rule decide whether the
+drain is *safe*. Changing the first without the second is how a graceful handover
+becomes a dropped request.
+
 ## 5. The guards
 
 Each is a test, and each was **run red** against the rule it replaces before
@@ -171,6 +209,8 @@ being kept — see the "falsified" note in each.
 | `a_proven_plan_tunnel_without_an_engine_starts_nothing` | The launch-while-connected edge, which would otherwise start an engine the next poll stops. |
 | `a_draining_engine_takes_no_new_requests` | The gate itself, driven through the pure `admit` with a warm proxy supplied. **This is the one that was first written so it could not fail** — see §4a.5. |
 | `the_in_flight_count_returns_to_zero_after_each_request` | A leaked count, which would make every later handover wait out the full 45 s. |
+| `a_counted_request_is_visible_to_the_drain` / `every_retry_site_counts_its_request_in_flight` | A maintenance-proxied request that the drain cannot see, so a handover kills the engine under it. See §4b. |
+| `the_post_start_decision_never_admits_a_draining_engine` / `the_direct_gate_samples_the_slot_and_the_drain_flag_together` | A decision that read `draining` and the slot in two acquisitions, so a drain in between was invisible. See §4b. |
 | `the_start_budget_is_reachable_and_bounded` / `a_successful_start_clears_the_attempt_budget` | The start cap: reachable, and reset on success so it means "three in a row". |
 | `a_warm_engine_reports_a_route_even_though_nothing_was_started` | §4a.6 — a status answer must not be turned into a work answer. |
 
@@ -186,7 +226,14 @@ being kept — see the "falsified" note in each.
   life of the session. That is far less than the old per-beat spawn, and it is
   bounded by `TUNNEL_MAX_ATTEMPTS` on the request path — but the supervisor's own
   `Warming` loop has no cap.
-- **Nothing here survives the engine being killed from outside the app.**
+- **A kill is now *noticed*, which is not the same as survived.** Since
+  2026-12-01 every slot read prunes a handle whose child has exited or whose
+  loopback port is not listening, and the error arm calls `note_engine_gone()`,
+  which drops, restarts and reports *engine death* rather than a blocked network
+  (`MAINTENANCE-TUNNEL.md` §9.5). The supervisor's own state machine is not
+  consulted by that path: a restart it performs can land while the supervisor
+  still believes it is `Stopped`. Recorded as a limit, not as a defect — no run
+  has shown the two disagreeing in a way a student can see.
 - **The drain abandons a request older than `DRAIN_TIMEOUT` (45 s).** An update
   download can legitimately run for up to 600 s, so a handover during one still
   cuts it — just after 45 s rather than instantly, and with a warning naming the

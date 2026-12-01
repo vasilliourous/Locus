@@ -123,6 +123,12 @@ fn cached_policy(
 /// update download all depend on the Core that the entitlement is supposed to
 /// start, so a device could not activate to fix a broken tunnel, nor download the
 /// update that repairs it. `utils::network` sets the same for its own clients.
+///
+/// The **retry** path is the one deliberate exception, and it does not pass
+/// through here: [`try_client_with_proxy`] binds its client to the free tunnel's
+/// loopback proxy. That is not a violation the comment above forbids — it is the
+/// route a device that cannot reach the hub *by name* has at all, and it is
+/// attempted only after the direct call produced no HTTP status.
 fn platform_client(timeout: Timeout, redirects: Redirects) -> Result<&'static reqwest::Client> {
     type Cache = OnceLock<std::sync::Mutex<std::collections::HashMap<(u64, Redirects), &'static reqwest::Client>>>;
     static CACHE: Cache = OnceLock::new();
@@ -697,6 +703,11 @@ pub async fn try_client_with_proxy(hub: &str, timeout: Timeout, proxy: reqwest::
 /// Builds (once per proxy URL) a client that dials through `proxy`.
 ///
 /// # Why it does not set `no_proxy`
+///
+/// Deliberately unlike [`platform_client`], which refuses one: that client exists
+/// so that the *direct* attempt never depends on the tunnel, and this one exists so
+/// that a device with no direct route has one at all. Both choices are named here
+/// so neither reads as an oversight.
 ///
 /// `no_proxy()` clears the proxy list, which would discard the very proxy this
 /// function exists to install. Every other builder in this module sets it; this

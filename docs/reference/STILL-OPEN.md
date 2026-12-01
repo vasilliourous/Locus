@@ -692,6 +692,14 @@ rate limit that mirrors Caddy's.
   (`build_stamp()` named only the activation key; it now names both, guarded by
   `the_build_stamp_reports_the_maintenance_tunnel_too`, shown failing against the
   old line).
+  **Narrowed 2026-12-01, not closed.** The audit found several ways the client
+  could *decline to try* or *report a non-attempt as a failure* — a build with no
+  key, a contended lock, a dead engine, a request the drain was about to kill, and
+  a retry silent about all of it (`MAINTENANCE-TUNNEL.md` §9.4–§9.7,
+  `TUNNEL-SUPERVISOR.md` §4b). Those are fixed and guarded, so a report from a
+  current build now names which case it is instead of blaming the network. What
+  remains open is the same sentence as before: no run shows the route *forming*
+  where it previously did not. Row: LE-318.
 - **That a device could have used it at all, before 2026-11-06.** Three defects
   each independently made the tunnel inert: `Failure::Refused` did not trigger the
   fallback (and a filtering appliance answers either way depending on how far it
@@ -2185,12 +2193,24 @@ could not form a route is now reported as not tried, and the free tunnel carries
 the hub's name as a second candidate (see
 [`MAINTENANCE-TUNNEL.md`](MAINTENANCE-TUNNEL.md) §8.1).
 
+**What else was fixed on the same story (2026-12-01, later that day).** The audit
+in [`../../DEFECTS.md`](../../DEFECTS.md) found a further seventeen defects on the
+same path, and the fixed ones are the other half of "reported honestly": a dead
+engine, a contended lock and a request a handover was draining all came out of the
+client as *"your network is blocking both"*. They are fixed and guarded
+([`MAINTENANCE-TUNNEL.md`](MAINTENANCE-TUNNEL.md) §9.4–§9.7,
+[`TUNNEL-SUPERVISOR.md`](TUNNEL-SUPERVISOR.md) §4b), and **none of it changes what
+this section says**: it makes the report truthful, not the route work.
+
 **What is still not shown:** that a connection now succeeds where it previously
 failed. No censored network is reachable from this checkout, so the plausible
 outcome — the same reset, reported honestly — is the one that stands. The artifact
 that settles it is F1 and F2 in that document's sibling register: a support log
 plus one hand-driven engine run from that network. Until then the incident is
-reported accurately and not resolved.
+reported accurately and not resolved. **Tracked as LE-318** in
+[`../operate/LOOSE-ENDS.md`](../operate/LOOSE-ENDS.md) §3 — a client-side,
+owner-runnable loose end that is neither closed by the fixes nor blocked on a
+decision.
 
 **Also recorded, not fixed:** a TLS record torn mid-handshake classifies as
 `Transport`, not `ResetDuringHandshake`, so the *activation-tunnel* retry

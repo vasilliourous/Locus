@@ -233,7 +233,10 @@ network report. The sentences below are `NoRoute::sentence`'s exact arms:
 
 - **The app does not form this connection on that network, although the
   tunnel itself demonstrably works there (§2, §8).** That gap is a client defect
-  and is the open item.
+  and is the open item. It remains open after 2026-12-01: that round fixed ways
+  the route could *decline to try* and ways a request could be *reported* as
+  having tried (§9.4–§9.7), not the forming itself. No run since has shown a
+  connection succeeding where it previously failed.
 - The engine's successful start is not covered by a test: it needs a build-time
   key a test binary does not carry.
 - The hub's `:8443` **has now been dialled from that network and WORKED**
@@ -254,7 +257,10 @@ is in the app's own path. The candidates, none yet eliminated:
 
 - **The engine is never warm when it is needed.** `warm_maintenance` runs from
   `lib.rs` setup and from `chrysalis_status`; enrolment can be submitted before
-  either has finished loading a 60 MB sidecar.
+  either has finished loading a 60 MB sidecar. *(Partly addressed since: the
+  retry path starts an engine on demand — §9.2 — and §9.4/§9.5 removed two ways
+  a slot could misreport itself. Not eliminated: the warm race itself is
+  unchanged.)*
 - **The switch never fires.** The rule is "no HTTP status at all"; the direct
   call must actually produce that, and `retry_over_maintenance` must be reached
   before the response is parsed.
@@ -262,13 +268,19 @@ is in the app's own path. The candidates, none yet eliminated:
   `option_env!`; `Bootstrap::maintenance()` returns `None` silently and the
   routing rule takes the direct branch forever. The Actions secret exists
   (2026-11-13) but the *installed* binary is only as good as the build that
-  produced it.
+  produced it. *(Since 2026-12-01 this case is no longer silent: the retry
+  answers `NoRoute::NoKey` and the probe says so in a sentence of its own —
+  §6. A report from a keyless build now names itself.)*
 
 **The next measurement is one support log**, and it is decisive: the startup line
 for the maintenance engine, then `[hub] direct failed (no status), switching to
-maintenance`. Absent the first, the build or the warm path is at fault; absent
-the second, the switch rule is. Both are logged already — nothing new needs
-building to find out which.
+maintenance`. Then, in dial order: `tunnel bootstrap candidates
+candidates=<a>,<b>` (§9.7), and whatever the retry answered — `retry via
+maintenance ok|failed`, or `no maintenance route could be formed`. Absent the
+first, the build or the warm path is at fault; absent the second, the switch rule
+is; present-but-refused means the route was formed and the far side answered.
+Everything here is logged already — nothing new needs building to find out which,
+which is the whole reason §9.4–§9.7 changed what is logged and when.
 
 ### 8.1 The free tunnel now carries the hub's name as a second candidate (2026-12-01)
 
@@ -425,7 +437,99 @@ in a row", which is what a broken network looks like, and cannot accumulate acro
 a working session. Guard:
 `a_first_failure_does_not_disable_the_tunnel_for_the_session`.
 
-### 9.4 The startup line reported only the activation key
+### 9.4 The engine's own state was read through `try_lock`, so contention read as state
+
+*(Added 2026-12-01, from the audit in [`../../DEFECTS.md`](../../DEFECTS.md) L-001,
+L-003, L-011, L-012, L-013.)*
+
+Several reads of the engine's state were `try_lock`-based accessors whose
+**contention** was interpreted as an answer:
+
+- `tunnel_already_failed()` returned `true` when the counter lock was contended,
+  so a request arriving while another recorded a failure was refused with
+  "already failed once in this session" for a session whose counter was zero.
+  `remember_`/`forget_tunnel_failure` also **dropped their write** on contention,
+  under-counting the cap and letting it climb past the reset.
+- `refusal_to_start()` decided "already warm" from `maintenance_proxy()`, a
+  `try_lock`. Under contention it read cold and authorised a ~60 MB engine load
+  that was then discarded because the slot was in fact warm.
+- The post-start decision, and the direct-path gate, read `is_draining()` and the
+  slot in **two separate acquisitions**. `stop_maintenance_drained` sets the flag
+  under the slot lock, so a drain starting between the two reads was invisible —
+  and the path handed out a proxy for an engine the drain was about to kill.
+
+All of them wait on the lock now, and each decision that needs two facts reads
+them in **one** acquisition feeding a pure function (`decide_after_start`,
+`admit`). The rule: *a contended lock is not evidence about the state behind
+it.* Guards: `a_contended_failure_counter_is_not_a_failure`,
+`a_warm_engine_is_warm_even_under_lock_contention`,
+`the_post_start_decision_never_admits_a_draining_engine`,
+`the_direct_gate_samples_the_slot_and_the_drain_flag_together`.
+
+### 9.5 A dead engine was reported as a blocked network
+
+*(Added 2026-12-01, from L-019 and L-022.)*
+
+The maintenance engine is a child process the app does not supervise, so in a
+background run it can die unseen. Two consequences, both of which produced the
+user-facing sentence *"your network is blocking both"* for a request that never
+left the machine:
+
+- The slot kept returning the dead handle. `refusal_to_start` called it "already
+  warm" and refused to start a live one, and `hub_client_for_retry` handed out a
+  client bound to a **closed loopback port**.
+- A refusal on that loopback dial then travelled the ordinary "no HTTP status"
+  path. Measured: reqwest buries the `ConnectionRefused` under its SOCKS wrapper,
+  so it classifies as `Transport` and was indistinguishable from a filter.
+
+The maintenance client's **only** TCP dial is `127.0.0.1:<engine port>`, so a
+refusal there is proof the engine exited. The decision is taken at the engine's
+own socket: every slot read prunes a handle whose child has exited *or* whose
+port is not listening, and the error arm calls `note_engine_gone()`, which drops
+the handle, restarts the engine and returns
+`engine_dead_message()` — a sentence that never mentions the network. A **live**
+engine relaying a far-side refusal is correctly *not* an engine death.
+Erring towards "dead" is deliberate: a redundant start costs 60 MB, the other
+mistake costs the diagnosis. Guards:
+`a_dead_engine_never_becomes_a_client`,
+`a_dead_engine_is_dropped_rather_than_offered_as_a_route`,
+`a_refused_loopback_dial_is_an_engine_death_not_a_network_failure`,
+`a_live_engine_whose_far_side_refuses_is_not_an_engine_death`.
+
+Dropping the handle runs `Tunnel::drop`, whose `child.wait()` is also what reaps
+the exited process — so no zombie accumulates per engine death (L-023, measured:
+`dropping_a_dead_handle_reaps_the_process`).
+
+### 9.6 The key-bearing engine config was left in the user's profile
+
+*(Added 2026-12-01, from L-014 and L-017.)*
+
+`start_with` writes a generated document whose `password` is the compiled-in
+free-tier key. Nothing removed it, so **every connect left a credential file in
+the user's profile**. The file now:
+
+- carries the per-start loopback **port** in its name, so two concurrent starts
+  cannot share or delete each other's file;
+- is held by a `StagedConfig` guard from the moment it is written, so the three
+  early returns between the write and the spawn (`engine_path`, readiness,
+  `spawn`) remove it too — the case where no `Tunnel` exists to own it;
+- is removed by `Tunnel::drop`, after the child is gone.
+
+Guards: `a_stopped_engine_leaves_no_config_with_the_key_on_disk`,
+`an_unadopted_staged_config_is_removed`. §6's operating notes assume this holds —
+a support bundle taken from a profile should contain **no** file carrying the key.
+
+### 9.7 The candidate line is `info`, and names every candidate
+
+*(Added 2026-12-01, from L-021.)* The line was `debug` and printed only the
+first candidate, so a default-level (`info`) background log could not tell
+"the engine had an address and a name" from "the engine only ever had one form".
+That is the exact question a blocked-network report turns on, so it is now one
+`info` line listing every candidate in dial order — names and addresses, never
+the key — once per engine start. **PROVISIONAL**: no run in this checkout
+produces a default-level background log; the artifact that would settle it is F4.
+
+### 9.8 The startup line reported only the activation key
 
 `build_stamp()` named the activation tunnel alone, so a build could ship with the
 maintenance tunnel dead and the log would still say "available" — true about the
@@ -436,14 +540,14 @@ wrong tunnel. It now reports both. Guard:
 (`build.rs`), the same shape the activation key has had since three releases went
 out keyless.
 
-### 9.5 The screen said nothing during the slow part
+### 9.9 The screen said nothing during the slow part
 
 `ChrysalisStatus.bootstrapping` required a warm engine, so during the on-demand start
 — precisely the window where the student is waiting — the caption *"Using the
 Chrysalis backup route to reach the server"* was absent. It now reports the session's
 preference plus whether the build carries a key.
 
-### 9.6 What is still not guaranteed
+### 9.10 What is still not guaranteed
 
 These remove the ways the route could **decline to try**. They do not make a
 blocked network work: if the appliance ever starts classifying an opaque stream

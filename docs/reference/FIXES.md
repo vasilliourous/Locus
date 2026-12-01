@@ -72,6 +72,27 @@ to stop.
 a user-facing sentence must distinguish an attempt that was made from one that was
 not, or the operator chases the network for a defect in the client.
 
+**Then, on the same day, an audit of the whole path.** The defects above were the
+ones a report pointed at; the 2026-12-01 audit
+([`../../DEFECTS.md`](../../DEFECTS.md)) then read the module by class and found
+**seventeen more in the same story**, none visible from a green test run. All are
+fixed with guards observed failing and are told together in
+[`MAINTENANCE-TUNNEL.md`](MAINTENANCE-TUNNEL.md) §9.4–§9.7 and
+[`TUNNEL-SUPERVISOR.md`](TUNNEL-SUPERVISOR.md) §4b. The three rules they produced,
+which generalise past this module:
+
+- **A contended lock is not evidence about the state behind it.** Four reads
+  answered from `try_lock` contention what should only have been answered from
+  the state — one refused a request for a session whose counter was zero, and two
+  made a drain invisible by reading the flag separately from the slot.
+- **A local socket refusing is not a network refusing.** The maintenance client's
+  only TCP dial is its own loopback, so a refusal there proves the engine exited.
+  reqwest hid that `ConnectionRefused` under its SOCKS wrapper, so it classified
+  as a network failure; the decision is now taken at the engine's own port.
+- **A file carrying a key needs an owner from the moment it is written.** The
+  generated engine config was left in the user's profile on every connect, and
+  the fix for the success path left the three early returns unowned.
+
 **Measured, with the vendored engine — loopback only.** Three plan documents
 differing only in the `server` field — the hub's name, the same IP, and a name that
 does not resolve — carried to a **local** SS2022 listener: name `200`, address
