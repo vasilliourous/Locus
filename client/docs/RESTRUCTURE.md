@@ -22,9 +22,18 @@ scripts/           the code generator and the card printer
 .github/workflows/client.yml    the only CI, at the repo root
 ```
 
-**Never created, and not worth looking for:** `shared/contracts/`, `vendor/`,
-`packages/` inside `client/`, and any root `VERSION` file. A workflow placed under
+**Never created, and not worth looking for:** `shared/contracts/`, `packages/`
+inside `client/`, and any root `VERSION` file. A workflow placed under
 `client/.github/` is ignored by GitHub — that is why CI lives at the repo root.
+
+**Correction, 2026-12-01: `vendor/` does exist, and this file said it did not.**
+`vendor/build-inputs/` is a tracked, deliberate tree — the vendored Windows
+helpers and the four geo databases, pinned and hash-checked at build time. The
+entry above listed it as never-created because at the time of the move it was
+only a plan; it was added later. Read
+[`../../docs/reference/FIXES.md`](../../docs/reference/FIXES.md) (search
+`vendor/build-inputs`) for what is pinned there and which guard holds it, rather
+than trusting a layout note that has already been wrong once.
 
 ## Why `legacy/wails-client/` still exists
 

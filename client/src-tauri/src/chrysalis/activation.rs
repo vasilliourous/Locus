@@ -549,7 +549,7 @@ async fn parse_hub_response<T: serde::de::DeserializeOwned>(response: reqwest::R
 /// Renders a `reqwest::Error` **and its source chain**, which `{error}` and
 /// `{error:#}` both fail to do.
 ///
-/// This is a corrected version of the fix `ACTIVATION-TUNNEL.md` §5.1 originally
+/// This is a corrected version of the fix `MAINTENANCE-TUNNEL.md` §12.1 originally
 /// proposed. That section said to format `"{error:#}"`, on the assumption that
 /// `#` makes `reqwest::Error`'s `Display` print its causes. **It does not.**
 /// `reqwest::Error`'s `Display` writes only the kind and the URL:

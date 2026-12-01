@@ -117,10 +117,15 @@ INDEX_EXEMPT = {
     'AGENTS.md', 'CLAUDE.md', 'GEMINI.md',
     # The front door.
     'README.md', 'CONTRIBUTING.md',
-    # Not documentation in the index sense: a licence, and gitignored scratch
-    # that quotes what it found (the audit file quotes addresses; a handover note
-    # records unfinished work).
-    'LICENSE', 'DOC-AUDIT-2026-11-22.md', '.renovation-handover.md',
+    # Not documentation in the index sense: a licence.
+    #
+    # `DOC-AUDIT-<date>.md` and `.renovation-handover.md` were listed here until
+    # 2026-12-01 as gitignored scratch that quotes what it found. Both are still
+    # gitignored (`.gitignore` has the `DOC-AUDIT-*.md` rule and the audit is in
+    # git history), so neither can appear in this walk — the exemption described a
+    # file that could not be walked. Removed rather than left as a claim the code
+    # does not act on: an exemption nobody can exercise reads as a live decision.
+    'LICENSE',
 }
 
 def md_files(root):

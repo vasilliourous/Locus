@@ -39,7 +39,7 @@
 //! `client/src-tauri/tests/tunnel_end_to_end.rs`. A second SS2022 implementation
 //! in Rust would be a second place for the cipher, the key format and the
 //! UDP-over-TCP revision to disagree — the exact class of defect that took the
-//! UDP fleet down once already. See `docs/reference/ACTIVATION-TUNNEL.md` §6.
+//! UDP fleet down once already. See `docs/reference/MAINTENANCE-TUNNEL.md` §13.
 //!
 //! # Why the engine is a SEPARATE instance from the Core
 //!

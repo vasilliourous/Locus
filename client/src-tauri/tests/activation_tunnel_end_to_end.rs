@@ -3,7 +3,7 @@
 //!
 //! # Why this file exists
 //!
-//! `ACTIVATION-TUNNEL.md` §6 used to say *"there is no client code that uses this
+//! `MAINTENANCE-TUNNEL.md` §13 used to say *"there is no client code that uses this
 //! tunnel"*, and the server half shipped with no caller. The gap that matters is
 //! not "is there a `.rs` file" — it is whether the document this module generates
 //! is one the engine accepts, and whether a request actually completes through it.

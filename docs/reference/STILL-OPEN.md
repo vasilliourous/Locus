@@ -625,7 +625,7 @@ shipped code.** A school device never used the tunnel, and the reason was not th
 the mechanism is wrong: the fallback did not fire on a `Refused`, the outbound
 dialled the client's own loopback, and the bootstrap key was absent from every
 release. All three are fixed and guarded; see §"the three defects" below and
-[`ACTIVATION-TUNNEL.md`](ACTIVATION-TUNNEL.md) §6.1–6.1b. **A green tree said
+[`MAINTENANCE-TUNNEL.md`](MAINTENANCE-TUNNEL.md) §13.1–13.1b. **A green tree said
 "built" for all three, which is the lesson worth keeping** — "built" was true of
 the intent and false of the artifact.
 
@@ -636,7 +636,7 @@ gets the filter's own `503 Application Control Violation` naming the block as a
 **category** decision. Both blocks fire when a **hostname is visible**; a
 Shadowsocks tunnel presents none, which is why the student's tunnel works and
 enrolment does not. The mechanism and the traces are
-[`ACTIVATION-TUNNEL.md`](ACTIVATION-TUNNEL.md).
+[`MAINTENANCE-TUNNEL.md`](MAINTENANCE-TUNNEL.md) §13.
 
 **Built and guarded in the tree** (`server/modules/09-activation-tunnel.sh`,
 opened by `08-firewall.sh`, guarded by `check-consistency.sh` §40): a Shadowsocks
@@ -674,7 +674,7 @@ rate limit that mirrors Caddy's.
 - **That the appliance tolerates an opaque stream on that port.** **Answered on
   2026-11-19, and the answer is YES.** The premise this tunnel was built on —
   *"the block is a property of whether a name is exposed, so a Shadowsocks stream
-  presents no name and gets through"* (`ACTIVATION-TUNNEL.md` §1.3,
+  presents no name and gets through"* (`MAINTENANCE-TUNNEL.md` §10.3,
   `MAINTENANCE-TUNNEL.md` §2) — **holds.** The appliance classifies what it can
   READ (plaintext here, TLS there) and answers in place on the ports it has
   classified; a stream it cannot read passes through even on those same ports.
@@ -714,7 +714,7 @@ rate limit that mirrors Caddy's.
   lives in chrysalis/activation_tunnel.rs` and is wired at `activation.rs::post_json`
   and `heartbeat.rs::beat`. It fires on `ResetDuringHandshake`, `Refused`, and —
   since 2026-11-09 — `Dns`. See
-  [`ACTIVATION-TUNNEL.md`](ACTIVATION-TUNNEL.md) §6.
+  [`MAINTENANCE-TUNNEL.md`](MAINTENANCE-TUNNEL.md) §13.
 - **That the tunnel now fires on the failure the school network actually
   produces.** Added and fixed in the tree on 2026-11-09, three defects, each
   independently sufficient and each guarded (`FIXES.md`): a reset arriving
@@ -777,7 +777,7 @@ Nothing that answers a reset is carrying an allowlisted request, so before askin
 the school question, settle it on the box:
 `systemctl status chrysalis-activation-tunnel chrysalis-activation-forwarder` and
 `ss -lntp | grep 8453`. The detail, and why this is now the more important open
-item, is [`ACTIVATION-TUNNEL.md`](ACTIVATION-TUNNEL.md) §6.6.
+item, is [`MAINTENANCE-TUNNEL.md`](MAINTENANCE-TUNNEL.md) §13.6.
 
 ### Three field reports from the 2026-10 investigation: what is fixed, and what is not
 
@@ -1683,7 +1683,7 @@ recomputes.**
    this"** — a hub comment asserting a client behaviour that does not exist. A
    comment is not guarded, so it survived reviews that checked the field's
    presence. It now says plainly that the value is sent and not honoured.
-3. **`THEMES.md` §10 item 1 and `ACTIVATION-TUNNEL.md` §4 both described gaps
+3. **`THEMES.md` §10 item 1 and `MAINTENANCE-TUNNEL.md` §12 both described gaps
    that this change closed** — a dropdown with no way to clear a theme, and a
    tunnel the client "cannot use yet". The code moved; the prose did not.
 

@@ -1364,7 +1364,7 @@ YAML against the measured failure, not by running anything.
 > is now open and is the next question — the 2026-11-09 measurement shows a
 > listener accepting and then resetting on an **uncensored** connection, which is
 > not what `ssserver` + a path filter does. See
-> [`ACTIVATION-TUNNEL.md`](ACTIVATION-TUNNEL.md) §6.6.
+> [`MAINTENANCE-TUNNEL.md`](MAINTENANCE-TUNNEL.md) §13.6.
 
 ---
 

@@ -420,7 +420,9 @@ fi
 #
 # This file records the blank rather than a guess. If the absence is ever
 # explained, the clause belongs here and in docs/CONTEXT.md, not in a commit
-# message. Tracked as F-22 / U-06 in DOC-AUDIT-2026-11-22.md.
+# message. Tracked as F-22 / U-06 in the 2026-11-22 documentation audit
+# (gitignored scratch, so it is not a path a reader can follow; the reason this
+# clause exists is here, which is where it was always meant to live).
 MODULES=(
     "${MODULES_DIR}/00-env.sh"
     "${MODULES_DIR}/01-bbr.sh"

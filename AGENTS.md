@@ -23,7 +23,7 @@ procedure; each rule links to the file that owns it.
 | **Deploying or operating the hub** | [`docs/operate/OPS.md`](docs/operate/OPS.md), [`docs/operate/DEPLOY.md`](docs/operate/DEPLOY.md) |
 | **A ticket that says "the hub thinks I'm signed out"** | [`docs/operate/RUNBOOK-DESYNC.md`](docs/operate/RUNBOOK-DESYNC.md) — the ordered diagnosis. Start here, not at the code |
 | **Touching `last_seen_at`, `stateLabel`, `livenessOf`, the heartbeat or the session probe** | [`docs/reference/AUTH-STATE.md`](docs/reference/AUTH-STATE.md) — entitlement × liveness, the six desync cases and the lease. Then [`docs/reference/adr/`](docs/reference/adr/) for why |
-| **Touching the free/maintenance tunnel or the activation allowlist** | [`docs/reference/MAINTENANCE-TUNNEL.md`](docs/reference/MAINTENANCE-TUNNEL.md), [`docs/reference/ACTIVATION-TUNNEL.md`](docs/reference/ACTIVATION-TUNNEL.md) |
+| **Touching the free/maintenance tunnel or the activation allowlist** | [`docs/reference/MAINTENANCE-TUNNEL.md`](docs/reference/MAINTENANCE-TUNNEL.md) — one file, both tunnels (§1–§9 maintenance, §10–§14 activation) |
 | **Changing the hub's data/schema** | [`docs/business/redesign/05-migration-and-live-data.md`](docs/business/redesign/05-migration-and-live-data.md) — the gating file |
 | **Touching client Rust logic** | [`client/docs/UPSTREAM-CHANGES.md`](client/docs/UPSTREAM-CHANGES.md) (authoritative on ours-vs-upstream) |
 | **Touching the UI** | [`client/docs/FRONTEND.md`](client/docs/FRONTEND.md) |

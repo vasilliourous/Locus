@@ -1,3 +1,7 @@
+# Plaintext secrets left in the working tree "to be encrypted later".
+# See the reserved block below; this file must never be committed.
+decryptionkey.txt
+
 # Chrysalis Root .gitignore
 #
 # NOTE: gitignore has no inline comments. A `#` only starts a comment at the
