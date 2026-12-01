@@ -250,6 +250,11 @@ pub struct Tunnel {
     child: Option<Child>,
     /// The loopback port the engine's SOCKS listener was configured to use.
     forward_port: u16,
+    /// The generated config this engine was started with.
+    ///
+    /// Removed on drop. It carries the compiled-in key in `password`, so leaving it
+    /// behind is a credential file that outlives the process in the user's profile.
+    config: std::path::PathBuf,
 }
 
 impl Drop for Tunnel {
@@ -260,6 +265,10 @@ impl Drop for Tunnel {
             let _ = child.kill();
             let _ = child.wait();
         }
+        // After the child is gone, so the engine cannot be reading it. Best-effort:
+        // a failure here leaves one small file, which is better than panicking in a
+        // destructor.
+        let _ = std::fs::remove_file(&self.config);
     }
 }
 
@@ -363,7 +372,10 @@ impl Tunnel {
         let dir = scratch_dir()?;
         // Named per destination port so a maintenance engine and an activation
         // engine never overwrite each other's config while both are alive.
-        let config = dir.join(format!("bootstrap-{destination_port}.yaml"));
+        // Named per destination port AND per loopback port: `free_loopback_port` is
+        // unique per start, so two concurrent starts cannot share (and therefore
+        // cannot delete each other's) config file.
+        let config = dir.join(format!("bootstrap-{destination_port}-{port}.yaml"));
         // Both tunnels dial one listener through the same pair of candidates: the
         // compiled address (it needs no resolver) and the hub's name. The order
         // differs because what each tunnel is for differs — see `bootstrap_targets`
@@ -405,6 +417,7 @@ impl Tunnel {
         let mut tunnel = Self {
             child: Some(child),
             forward_port: port,
+            config: config.clone(),
         };
 
         // Wait for the listener. The engine binds the mixed port last, after it
@@ -3018,6 +3031,37 @@ mod tests {
         );
     }
 
+    /// The generated config must not outlive the engine that read it: it carries the
+    /// compiled-in key in `password`, so a leftover file is a credential residue in
+    /// the user's profile after every connect.
+    ///
+    /// Hermetic: no engine is started. The `Tunnel` is built with `child: None`, the
+    /// file is written by the test, and dropping the handle must remove it.
+    ///
+    /// **Shown failing:** remove the `remove_file` from `Drop` and the file survives.
+    #[test]
+    fn a_stopped_engine_leaves_no_config_with_the_key_on_disk() {
+        let dir = std::env::temp_dir().join(format!("chrysalis-tunnel-drop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create the test directory");
+        let config = dir.join("bootstrap-8443-19999.yaml");
+        std::fs::write(&config, "password: SECRET\n").expect("write the config");
+
+        let tunnel = Tunnel {
+            child: None,
+            forward_port: 19999,
+            config: config.clone(),
+        };
+        drop(tunnel);
+
+        assert!(
+            !config.exists(),
+            "the generated config (which carries the key) must be removed when the engine handle is \
+             dropped; found it still at {}",
+            config.display()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A maintenance-proxied request must be visible to the drain's in-flight wait.
     ///
     /// The defect: only the per-request activation tunnel counted, so
@@ -4113,6 +4157,7 @@ mod tests {
         *slot = Some(Tunnel {
             child: None,
             forward_port: 17998,
+            config: std::path::PathBuf::new(),
         });
     }
 
@@ -4121,6 +4166,7 @@ mod tests {
         let tunnel = Tunnel {
             child: None,
             forward_port: 17999,
+            config: std::path::PathBuf::new(),
         };
         assert_eq!(
             tunnel.http_base(),
@@ -4168,6 +4214,7 @@ mod tests {
                 Tunnel {
                     child: None,
                     forward_port: 17998,
+                    config: std::path::PathBuf::new(),
                 },
                 Instant::now(),
             ));
@@ -4203,6 +4250,7 @@ mod tests {
                 Tunnel {
                     child: None,
                     forward_port: 17997,
+                    config: std::path::PathBuf::new(),
                 },
                 // Older than the TTL, so it must be discarded.
                 Instant::now() - TUNNEL_IDLE_TTL - Duration::from_secs(1),
