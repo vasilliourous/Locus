@@ -272,6 +272,29 @@ impl Drop for Tunnel {
     }
 }
 
+/// A generated config file that is deleted unless it is handed to a [`Tunnel`].
+///
+/// # Why this exists
+///
+/// `start_with` writes the document (which carries the key) before it resolves the
+/// engine and spawns it, and it has three early returns in between. A `?` there
+/// left the file behind with no `Tunnel` to remove it — the same residue `Drop`
+/// was added to prevent, on the paths that never reach it. Staging the write
+/// behind this guard makes "written but nobody owns it" impossible to express,
+/// rather than a cleanup each new early return has to remember.
+struct StagedConfig {
+    path: std::path::PathBuf,
+    adopted: bool,
+}
+
+impl Drop for StagedConfig {
+    fn drop(&mut self) {
+        if !self.adopted {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
 /// The credentials one bootstrap engine dials with.
 ///
 /// # Why this is a descriptor and not two functions
@@ -383,6 +406,10 @@ impl Tunnel {
         // so a shipped key cannot reach a second listener; see `Target`.
         let ss_hub = crate::chrysalis::contract::ss_hub().await;
         let targets = targets_for(destination_port, &ss_hub, bootstrap.server.as_str());
+        let mut staged = StagedConfig {
+            path: config.clone(),
+            adopted: false,
+        };
         std::fs::write(&config, render_config(port, &targets, key, destination_port)?)
             .with_context(|| format!("could not write the activation tunnel config to {}", config.display()))?;
         tracing::debug!(
@@ -414,6 +441,7 @@ impl Tunnel {
             .spawn()
             .with_context(|| format!("could not start the activation tunnel engine at {}", engine.display()))?;
 
+        staged.adopted = true;
         let mut tunnel = Self {
             child: Some(child),
             forward_port: port,
@@ -3011,6 +3039,46 @@ mod tests {
             FREE_TIER_PORT, TUNNEL_PORT,
             "the two tunnels must not collide on one listener"
         );
+    }
+
+    /// A config staged for an engine that never starts must be removed too.
+    ///
+    /// Covers the early returns `start_with` has between writing the document and
+    /// building the `Tunnel` — a missing engine, a failed spawn — where there is no
+    /// `Tunnel` to drop. Fails if `StagedConfig::drop` stops removing an
+    /// unadopted file; the second half fails if it removes an adopted one.
+    #[test]
+    fn an_unadopted_staged_config_is_removed() {
+        let dir = std::env::temp_dir().join(format!("chrysalis-staged-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create the test directory");
+
+        let unadopted = dir.join("unadopted.yaml");
+        std::fs::write(&unadopted, "password: SECRET\n").expect("write");
+        {
+            let _staged = StagedConfig {
+                path: unadopted.clone(),
+                adopted: false,
+            };
+        }
+        assert!(
+            !unadopted.exists(),
+            "an engine that never started must not leave its config (and key) on disk"
+        );
+
+        let adopted = dir.join("adopted.yaml");
+        std::fs::write(&adopted, "password: SECRET\n").expect("write");
+        {
+            let mut staged = StagedConfig {
+                path: adopted.clone(),
+                adopted: false,
+            };
+            staged.adopted = true;
+        }
+        assert!(
+            adopted.exists(),
+            "an adopted config belongs to its Tunnel, which owns removing it"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The generated config must not outlive the engine that read it: it carries the

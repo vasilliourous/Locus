@@ -51,6 +51,7 @@ bulk-delete `codes` or `code_events`; revoke with Suspend, move with Unbind.*
 | [`operate/CLAIMS.md`](operate/CLAIMS.md) | live | **Read before writing any fact.** The two claim classes, the decision procedure, and the dated register of world claims (§5). |
 | [`CONTEXT.md`](CONTEXT.md) | live | **Orientation in one page:** the product, the glossary, the repo layout, the legacy-name rule (`myvpn`/`Locus` names that stay), the pitfalls index. |
 | [`operate/LOOSE-ENDS.md`](operate/LOOSE-ENDS.md) | live | **The single ledger of loose ends** — one row per item, who owns it, and whether a decision is needed. Prior open-items docs point here. |
+| [`../DEFECTS.md`](../DEFECTS.md) | live | **The 2026-12-01 audit record** — one row per defect found in that audit, with severity, disposition and the evidence for it. A closed record, not a second loose-ends ledger: it holds no open work. |
 | [`reference/STILL-OPEN.md`](reference/STILL-OPEN.md) | live | What is unfinished or unvalidated, and what was deliberately left alone. |
 
 ## Operate the hub — `docs/operate/`
