@@ -17,21 +17,24 @@ verified-against: client/scripts/release-version.mjs, server/scripts/publish-rel
 >   `client/src-tauri/tests/version_consistency.rs`). There is no root `VERSION`.
 >
 
-> ⚠️ **STEP 0: the macOS labels were moved and have NOT yet been proved on a
-> runner.** GitHub retired every macOS 14 image on 2026-11-02, so from 2026-11-07
-> both macOS build jobs were rejected with zero steps run
+> ✅ **STEP 0: the macOS labels are PROVED on a runner (2026-12-02).** GitHub
+> retired every macOS 14 image on 2026-11-02, so from 2026-11-07 both macOS build
+> jobs were rejected with zero steps run
 > (`The configuration 'macos-14-arm64-us-default' is not supported`) and no
 > release could publish. The matrix now asks for `macos-15-intel` (x64) and
-> `macos-15` (arm64). **The cause and the fix are in the tree; the runner is
-> not.** That distinction is **A22** in [`CLAIMS.md`](CLAIMS.md) §5, which is
-> still **falsified** until a dispatched run shows both macOS jobs actually
-> running steps.
+> `macos-15` (arm64). Both now build: v3.6.3 (run `46915909146`) ran both macOS
+> `Build` jobs with non-zero steps, succeeded, and published. That is **A22** in
+> [`CLAIMS.md`](CLAIMS.md) §5, re-verified 2026-12-02. (One caveat seen while
+> cutting 3.6.3: a macOS-arm job can be **cancelled with zero steps by runner
+> capacity**, not a refusal — re-run the failed jobs and it picks up a runner.
+> That is a queue problem, distinguishable from the retired-image refusal by the
+> absence of a configuration message.)
 >
-> **Do not tag until it does.** Read the run, not the tick: the macOS jobs'
-> **step count** must be non-zero, and both darwin `.app` bundles must report a
-> minimum OS no higher than the `minimumSystemVersion: "11.0"` the bundle
-> declares. `fetch-release.py` is all-or-nothing, so a tag that cannot build
-> macOS publishes nothing.
+> **Still confirm it on your own tag.** Read the run, not the tick: the macOS
+> jobs' **step count** must be non-zero, and both darwin `.app` bundles must
+> report a minimum OS no higher than the `minimumSystemVersion: "11.0"` the
+> bundle declares. `fetch-release.py` is all-or-nothing, so a tag that cannot
+> build macOS publishes nothing.
 >
 > The tag-only pre-flight catches a refused label in seconds rather than after a
 > full Linux build: if a matrix label's last job ran zero steps, the step
