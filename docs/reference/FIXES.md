@@ -33,6 +33,35 @@ without the free-tier key, and that the CI guard passed anyway. Enrolment over
 route — heartbeat after enrolment, the session probe, the plan's `server=`
 substitution — was dead and nothing on screen or in a log said so.
 
+> **⚠️ A SECOND, DISTINCT DEFECT SURFACED WHILE CUTTING 3.6.3 (2026-12-02) —
+> macOS INTEL BINARIES CARRY NEITHER KEY, and it is NOT the env gap above.**
+> Putting `CHRYSALIS_FREE_TIER_KEY` in the `Build` step fixed arm/linux/windows
+> (their binaries now contain the value, verified by the new artifact check AND by
+> downloading them), but **`Build (macos-intel)` still fails** — three tagged
+> retries in a row (runs `46873916043`, `46881902924`, `46892791073`), the last
+> after `cargo clean -p chrysalis` forced a from-scratch recompile with the env in
+> the step. Measured on the **published** `v3.6.2` Mach-Os, which is the cleanest
+> evidence: `chrysalis-darwin-arm64` **contains the activation key**;
+> `chrysalis-darwin-amd64` contains **neither** the activation key **nor** the
+> free-tier key. Both were built with the activation key in the `Build` step, so
+> this is not "the env gap" — on native `x86_64-apple-darwin` (confirmed
+> `host: x86_64-apple-darwin`, rustc 1.98.1, not Rosetta) `build.rs`'s
+> `cargo:rustc-env` values **do not reach the binary at all**. That means **every
+> macOS Intel build ever shipped had no activation tunnel either** — a pre-existing
+> defect the report did not name, which the new free-tier check is the first thing
+> to catch (it fails on exactly this).
+>
+> **Status: OPEN, root cause not yet proven.** The leading candidate is `tauri
+> build` losing the step environment on the intel target path; the alternative is
+> thin-LTO dropping the `option_env!` string on x64 (ruled out locally on
+> `x86_64-unknown-linux-gnu`, which keeps it, but that is not Mach-O). Settling it
+> needs the diagnostic step now in `client.yml`
+> (`DIAGNOSTIC what the artifacts contain`) to report whether **`build.rs` emitted
+> the key** — read it before changing code again. **The release cannot publish
+> until this is fixed or Intel is consciously dropped**, because the artifact check
+> correctly refuses to ship a keyless binary. Do NOT weaken the check to get it
+> out: that reintroduces the very silence this entry is about (`AGENTS.md` rule 3).
+
 **Scope, measured from the tag objects (2026-12-02).** The free-tier key entered
 `build.rs` in `771ea51`, first shipped in the `v3.4.0` tag. For **every** tag from
 `v3.4.0` through `v3.6.2` — ten releases — the workflow's `Build` step contains
