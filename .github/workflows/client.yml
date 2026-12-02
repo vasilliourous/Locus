@@ -1505,7 +1505,26 @@ jobs:
           set -euo pipefail
 
           if [ "${{ github.ref_type }}" = "tag" ]; then
-            echo "Tag build — using the release profile."
+            # ── GUARANTEE build.rs RERUNS ON A RELEASE ──
+            #
+            # The keys below are compiled in by `build.rs` as `cargo:rustc-env`,
+            # re-run only when cargo's recorded fingerprint of
+            # `cargo:rerun-if-env-changed=<NAME>` says the value changed. A
+            # `Swatinem/rust-cache`-restored `target/` can make that decision
+            # WRONG: on the v3.6.3 tag run (46873916043) `Build (macos-intel)`
+            # restored a cache, recompiled the crate, and still produced a binary
+            # WITHOUT the free-tier key — while `Build (macos-arm)` restored a
+            # cache, did NOT recompile, and had the key. Nondeterministic across
+            # identical inputs, so the fingerprint, not the build, decided it.
+            #
+            # `touch build.rs` changes a cargo `rerun-if-changed` input (a build
+            # script always reruns when its own source changes), forcing the
+            # build-script unit to execute against THIS build's environment. It
+            # costs one build-script recompile per platform and removes the only
+            # way a stale cache can ship a keyless release. A branch build keeps
+            # the cache's speed; only a tag pays this.
+            echo "Tag build — using the release profile; forcing build.rs to rerun."
+            touch src-tauri/build.rs
             pnpm exec tauri build --target ${{ matrix.triple }}
           else
             echo "Branch build — using fast-release (preview installers only)."
