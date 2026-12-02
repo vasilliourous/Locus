@@ -201,12 +201,36 @@ describe('connection phase from backend status', () => {
   })
 
   /**
-   * A ready plan tunnel is what the student is paying for, so once it carries
-   * traffic the phase says so. The backend clears `bootstrapping` when it stops
-   * the relay, and this pins that the screen follows the backend rather than
-   * keeping a remembered route.
+   * A ready plan tunnel outranks nothing about the bootstrap *phase*: the
+   * `bootstrapping` flag is process-wide and is NOT cleared when the relay is
+   * stopped (`prefer_maintenance()` is set for the life of the session once a
+   * direct call produced no HTTP status — see `activation_tunnel.rs`). So this
+   * pins only that a status with `bootstrapping: false` and `ready: true` reads as
+   * connected — i.e. that `connected` is derivable at all — NOT that the backend
+   * ever turns the flag off after switching. It does not.
    */
-  test('a ready tunnel outranks the bootstrap phase once the backend clears it', () => {
+  test('a ready tunnel reads as connected when the bootstrap flag is clear', () => {
     expect(phaseFromStatus(status(true, true, true, false))).toBe('connected')
+  })
+
+  /**
+   * And the consequence of the flag never being cleared, stated as a test so no
+   * reader has to take the prose on faith: a device that switched to the relay and
+   * then brought its plan tunnel up keeps reading `bootstrapping`, because
+   * `bootstrapping` is checked before the connected/ready split.
+   *
+   * THIS IS A REAL, VISIBLE LIMITATION, not a test of intended behaviour. The
+   * connection screen derives its "connected" label and its accent from
+   * `phase === 'connected'` (`pages/connection.tsx`), so on this path a working
+   * plan tunnel renders as "Not connected". It only bites a device that has
+   * ALREADY switched to the backup route — `prefer_maintenance()` is set only
+   * after a direct call produced no HTTP status — so an ordinary network never
+   * reaches it. Recorded here because the phase cannot express it and a reader
+   * should know the flag outranks `ready` on purpose.
+   */
+  test('a stuck bootstrap flag hides a ready plan tunnel from the phase', () => {
+    expect(phaseFromStatus(status(true, true, true, true))).toBe(
+      'bootstrapping',
+    )
   })
 })

@@ -185,11 +185,53 @@ from it (Falsification register F2).
 `server/secrets.env.age`, injected at build time (`build.rs`) and compiled in.
 
 ```bash
-gh secret set CHRYSALIS_FREE_TIER_KEY --repo <owner>/<repo>
+gh secret set LOCUS_FREE_TIER_KEY --repo <owner>/<repo>
 ```
 
-A tagged build **fails** without it (`.github/workflows/client.yml`); a branch
-build simply has no maintenance tunnel.
+**The Actions secret is `LOCUS_FREE_TIER_KEY`; the env var it feeds is
+`CHRYSALIS_FREE_TIER_KEY`.** The two names differ deliberately — a secret's name
+is a handle to something outside this repository, so it is a deployment contract
+rather than a label (`NAME-MIGRATION.md` §3). Setting the secret under the
+`CHRYSALIS_*` spelling creates a secret nothing reads.
+
+A tagged build fails without it, and **the failure that matters is on the
+artifact, not on the secret**. The check runs in the `Build` job, after compiling,
+by grepping the produced binary for **the secret value itself** — `build.rs`
+compiles it in via `rustc-env`, so the bytes are present in a keyed artifact and
+absent in an unkeyed one. A branch build without the key simply has no maintenance
+tunnel.
+
+> **Do not verify this by scanning for `NOT COMPILED IN` (2026-12-02).**
+> `build_stamp()` is a runtime `if`, not a `cfg`, so *every* binary — keyed or not
+> — contains `available`, `NOT COMPILED IN` and `INCONSISTENT BUILD`. Measured: an
+> unkeyed build and a keyed build each contain `NOT COMPILED IN` exactly once. A
+> literal scan therefore proves nothing. The capability is still genuinely
+> compile-time (`option_env!`), so the *conclusion* "unkeyed builds cannot form
+> the tunnel" is true — but that is a fact about `rustc`, not something the
+> artifact's string table can show you.
+
+> **Why the guard had to move (2026-12-02).** The check used to live in the
+> `verify` job alone, reading the secret from its own `env:` block. That job does
+> not compile anything, so it proved the secret *existed* and said nothing about
+> whether it *reached the compiler* — and it passed while the `Build` job's
+> `env:` block omitted the key entirely. **Every tagged release since the feature
+> landed (`v3.4.0`) through `v3.6.2` shipped that way** — ten releases, measured
+> from the tag objects on both the local checkout and `origin`: their `Build` step
+> contains zero occurrences of the *free-tier* key, under either spelling
+> (`LOCUS_FREE_TIER_KEY` at `v3.4.x`, `CHRYSALIS_FREE_TIER_KEY` from `v3.5.0`). For
+> `v3.5.0` onward the *activation* key was in the Build step, so enrolment over
+> `:8453` still worked while the free route — heartbeat after enrolment, the
+> session probe, the plan's `server=` substitution — was dead with nothing on
+> screen saying so. That contrast is why it went unnoticed. **`v3.4.x` differs,
+> and the difference is small:** its Build step names no `CHRYSALIS_*` spelling
+> because the whole file still used the pre-rename `LOCUS_*` spelling — including
+> `LOCUS_ACTIVATION_TUNNEL_KEY`, which the `v3.4.x` `build.rs` reads. So the
+> **activation tunnel worked** on those four releases and only the free route was
+> dead; they were not keyless builds. (An earlier draft said v3.4.x "had neither
+> tunnel" — measured with the post-rename spelling, so wrong. `FIXES.md` records
+> the correction.) The free-tier key defect and the spelling change are separate;
+> this entry fixes the former. A guard that watches a value that is not the value
+> being consumed cannot fail.
 
 **School-network test, three scenarios:**
 
@@ -292,6 +334,17 @@ is in the app's own path. The candidates, none yet eliminated:
   produced it. *(Since 2026-12-01 this case is no longer silent: the retry
   answers `NoRoute::NoKey` and the probe says so in a sentence of its own —
   §6. A report from a keyless build now names itself.)*
+  **This candidate is ELIMINATED for every tag that shipped the feature
+  (2026-12-02).** It was real: at the `v3.6.2` commit (`b7a053a`) the workflow's
+  **Build** step — the only step whose `env:` reaches the compiler — did not name
+  `CHRYSALIS_FREE_TIER_KEY` at all; the key appeared only in the `verify` job,
+  which does not compile. The same holds for every tag from `v3.4.0` through
+  `v3.6.2` (ten releases, local and `origin` agree). So none of them could form
+  the maintenance tunnel, independent of the network. The Build step now sets it
+  and `check-consistency.sh` §74 guards the class (`FIXES.md`, 3.6.2). What this
+  does **not** explain is whether the app would form the tunnel on the school
+  network *with* a keyed build — the other two candidates above are untouched by
+  this, and the §8 next-measurement still stands.
 
 **The next measurement is one support log**, and it is decisive: the startup line
 for the maintenance engine, then `[hub] direct failed (no status), switching to

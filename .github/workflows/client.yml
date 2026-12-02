@@ -1475,6 +1475,28 @@ jobs:
           # be assumed public. The hub's allowlist and rate limit are what bound
           # it (docs/reference/ACTIVATION-TUNNEL.md §3.1).
           CHRYSALIS_ACTIVATION_TUNNEL_KEY: ${{ secrets.LOCUS_ACTIVATION_TUNNEL_KEY }}
+          # The free tier's key, for the maintenance tunnel.
+          #
+          # THIS LINE IS THE ONE THAT WAS MISSING, and its absence shipped a
+          # defect for at least two tagged releases (3.6.1, 3.6.2 — verified by
+          # scanning the published binaries for the `NOT COMPILED IN` literal,
+          # which is a format! arm gated on `_PRESENT == "0"` and so cannot
+          # appear in a binary that carries the key).
+          #
+          # `build.rs` reads this and re-emits it as a rustc-env, so this `env:`
+          # block is the ONLY place the key can enter the build. The `verify`
+          # job above also sets it, and that is what made the gap invisible: the
+          # guard read the secret from its OWN env, answered "present", and
+          # passed — while the job that actually compiled the binary had no key.
+          # A guard watching a value that is not the value being consumed cannot
+          # fail. Do not delete this line to "tidy" the duplication; the
+          # duplication is the fix, and `verify` is a check that the SECRET
+          # exists, not that it REACHED the artifact.
+          #
+          # A different credential from the activation key above, not a typo:
+          # `:8453` allows three paths and nothing else, so it cannot relay a
+          # plan's traffic. This one is `ECO_PASS` for `:8443`.
+          CHRYSALIS_FREE_TIER_KEY: ${{ secrets.LOCUS_FREE_TIER_KEY }}
           # The compiled address fallback the tunnel dials when DNS is filtered.
           # A repository VARIABLE rather than a secret: it is not confidential and
           # it is meant to be readable by anyone auditing what a release dials.
@@ -1488,6 +1510,139 @@ jobs:
           else
             echo "Branch build — using fast-release (preview installers only)."
             pnpm exec tauri build --target ${{ matrix.triple }} -- --profile fast-release
+          fi
+
+      # ── The artifact check, which is the only guard that can actually fail ──
+      #
+      # WHY THIS EXISTS, stated exactly, because a guard that cannot fail reads
+      # identically to one that passed (`../AGENTS.md`, rule 3).
+      #
+      # `verify`'s "Report the activation tunnel key" step sets both keys in its
+      # OWN `env:` and checks they are non-empty. It runs in a DIFFERENT JOB from
+      # `Build`, so it proves the Actions secret exists — it proves nothing about
+      # whether that secret reached the compiler. The motivation: EVERY tagged
+      # release from v3.4.0 (the first to carry the feature) through v3.6.2 has
+      # zero occurrences of CHRYSALIS_FREE_TIER_KEY in its Build step, while
+      # `verify` has one. The guard was green the whole time.
+      #
+      # ── HOW THIS CHECKS, AND WHY NOT THE OBVIOUS WAY ──
+      #
+      # The tempting check is to grep the binary for the `build_stamp()` text
+      # (`maintenance tunnel: available` vs `NOT COMPILED IN`). THAT DOES NOT
+      # WORK, and the reason is worth keeping: `build_stamp` is a RUNTIME `if`,
+      # not a `cfg`, so BOTH arms — `available`, `NOT COMPILED IN` and
+      # `INCONSISTENT BUILD` — are compiled into every binary regardless of
+      # whether the key is present. Measured 2026-12-02: an unkeyed build has
+      # `NOT COMPILED IN` exactly once, and a KEYED build has it exactly once
+      # too. A scan for that literal discriminates nothing; it would pass a
+      # keyless artifact and fail none. (`available` is worse still — it appears
+      # dozens of times in dependency strings.)
+      #
+      # The one sound signal is the credential ITSELF: `build.rs` compiles the
+      # key value into the binary via `rustc-env`, so a keyed artifact literally
+      # contains the secret bytes and an unkeyed one does not. This job has the
+      # secret in its environment, so it can grep for it. Measured: a dummy key
+      # build contains its value; a clean build does not.
+      #
+      # The value is NEVER echoed. Only the verdict is printed, so this cannot
+      # put the credential into a log.
+      #
+      # Runs on every build, but only FAILS a tag. A branch build with no key is
+      # still a valid artifact (see the env note above); a tagged release that
+      # cannot form the maintenance tunnel is not.
+      - name: Verify the compiled artifact carries the free-tier key
+        shell: bash
+        env:
+          # The value the compiler was supposed to see. Same secret the Build
+          # step consumed; a typo between the two lines is itself caught here,
+          # because the artifact then holds a value this step cannot find.
+          CHRYSALIS_FREE_TIER_KEY: ${{ secrets.LOCUS_FREE_TIER_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${CHRYSALIS_FREE_TIER_KEY:-}" ]; then
+            # No secret to look for. A branch build is fine; a tag is not.
+            if [ "${{ github.ref_type }}" = "tag" ]; then
+              echo "::error::LOCUS_FREE_TIER_KEY is not set, so this RELEASE would ship with no maintenance tunnel."
+              exit 1
+            fi
+            echo "note: no free-tier key configured — nothing to verify (fine for a branch build)"
+            exit 0
+          fi
+
+          # The built binary, from the SAME two paths the staging steps below
+          # search. Copied from that convention rather than re-deriving it, so the
+          # check and the thing it checks cannot drift apart.
+          #
+          # NOT `find target -name chrysalis`: `Swatinem/rust-cache` restores
+          # `target/` from earlier runs, so a stale binary from another profile or
+          # compile can be sitting there. A `find` that sweeps every `chrysalis`
+          # would then fail a tag over an artifact this build did not produce — a
+          # false negative that blocks a legitimate release, which is the one
+          # direction a guard must not fail in.
+          #
+          # Both profile directories are searched, exactly as "Stage the raw
+          # updater artifact" does, so this step does not have to know which branch
+          # of the Build step's profile condition ran. The extension follows the
+          # TARGET triple: DO NOT test `matrix.os`, whose value is `windows-2022`
+          # and would never match a `windows-latest` comparison.
+          #
+          # ORDER IS PROFILE-AWARE, not directory-lexical. The Build step uses
+          # `release` on a tag and `fast-release` on a branch, so the profile this
+          # run actually wrote is searched FIRST. A plain "release then
+          # fast-release" order would let a stale `release/` restored by the cache
+          # answer for a branch build that wrote `fast-release/` — the check would
+          # then report on a binary that is not the one being shipped.
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            profiles="release fast-release"
+          else
+            profiles="fast-release release"
+          fi
+
+          case "${{ matrix.triple }}" in
+            *windows*) ext=".exe" ;;
+            *)         ext="" ;;
+          esac
+
+          binary=""
+          for profile in $profiles; do
+            candidate="target/${{ matrix.triple }}/${profile}/chrysalis${ext}"
+            [ -f "$candidate" ] && { binary="$candidate"; break; }
+          done
+
+          if [ -z "$binary" ]; then
+            # The build step reported success, so the binary must exist. Its
+            # absence means this check is looking in the wrong place, and a check
+            # that inspects nothing must not report success.
+            echo "::error::no built binary found for ${{ matrix.triple }} — this check cannot verify anything."
+            echo "::error::Searched release/ and fast-release/ under target/${{ matrix.triple }}/; these mirror the staging steps. If those changed, update this one too."
+            exit 1
+          fi
+
+          echo "artifact: ${binary}"
+
+          # `grep -F` is a fixed-string search: the key is arbitrary bytes and may
+          # contain regex metacharacters (`*`, `+`, `.` all appear in real
+          # secrets); without `-F`, `*` is a quantifier and the search fails to
+          # match a key that is present. `-a` treats the binary as text so grep
+          # does not skip it for containing NUL. `-q` keeps the value out of the
+          # log — only the exit status is used.
+          #
+          # A fixed-string match could in principle hit a coincidental substring,
+          # but the key is an SS2022 base64 key: 32 random bytes (`SS_KEY_BYTES`,
+          # `server/modules/00-env.sh`) rendered as a 44-character string over a
+          # 64-symbol alphabet. A spurious 44-character match in an unrelated
+          # binary is not a practical concern.
+          if grep -a -q -F -- "$CHRYSALIS_FREE_TIER_KEY" "$binary"; then
+            echo "ok: $(basename "$binary") carries the free-tier key"
+          else
+            echo "::error::$(basename "$binary") does NOT contain the free-tier key — it was compiled without CHRYSALIS_FREE_TIER_KEY reaching build.rs."
+            if [ "${{ github.ref_type }}" = "tag" ]; then
+              echo "::error::This release would ship with no maintenance tunnel: no free route for activation after enrolment, heartbeat, the session probe, or the plan's server= substitution."
+              echo "::error::The key reaches the compiler ONLY through the Build step's env: block. Check that CHRYSALIS_FREE_TIER_KEY is listed there and that the LOCUS_FREE_TIER_KEY secret exists."
+              exit 1
+            fi
+            echo "note: this artifact lacks the key (fine for a branch build)"
           fi
 
       # ── The Rust gate, relocated here from `verify` ──

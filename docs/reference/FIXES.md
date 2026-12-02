@@ -24,6 +24,128 @@ commercial gaps, [`../business/17-not-built.md`](../business/17-not-built.md).
 
 ---
 
+## EVERY TAGGED RELEASE SINCE 3.4.0 SHIPPED WITH NO MAINTENANCE TUNNEL, AND THE GUARD COULD NOT SEE IT (3.6.2)
+
+**The report.** A student on a school network could not use the free route. The
+field report concluded that the 3.6.1 and 3.6.2 Windows binaries were built
+without the free-tier key, and that the CI guard passed anyway. Enrolment over
+`:8453` still worked (its key was set), which is why nothing surfaced: the free
+route — heartbeat after enrolment, the session probe, the plan's `server=`
+substitution — was dead and nothing on screen or in a log said so.
+
+**Scope, measured from the tag objects (2026-12-02).** The free-tier key entered
+`build.rs` in `771ea51`, first shipped in the `v3.4.0` tag. For **every** tag from
+`v3.4.0` through `v3.6.2` — ten releases — the workflow's `Build` step contains
+**zero** occurrences of `CHRYSALIS_FREE_TIER_KEY`, while `verify` contains one.
+(`git show <tag>:.github/workflows/client.yml`, sliced to the Build step; the local
+tag list and `git ls-remote --tags origin` agree on all ten.) So the defect is not
+"since 3.6.1"; it is every release that ever had the feature. Earlier tags are
+unaffected only because the feature did not exist in them.
+
+**A related gap in the same step, recorded but not this entry's fix.** The key
+under which a build input is *read* changed mid-range, and that is the part of
+this that is easy to state wrongly. At `v3.4.0`–`v3.4.4` the Build step named
+`LOCUS_ACTIVATION_TUNNEL_KEY` and `LOCUS_ACTIVATION_TUNNEL_ADDR` — the spellings
+`build.rs` of that era actually read (`env::var("LOCUS_ACTIVATION_TUNNEL_KEY")`),
+so the **activation tunnel worked** on those four releases. What was missing from
+`v3.4.0` onward was `LOCUS_FREE_TIER_KEY`: `build.rs` read it, the Build step never
+set it, and the free route was therefore dead from the first tag that had the
+feature. (An earlier draft of this entry said v3.4.0–v3.4.4 "had neither tunnel";
+that was measured with the post-rename `CHRYSALIS_*` spelling and was wrong — the
+pre-rename `LOCUS_*` activation key is present in all four.) From `v3.5.0` the
+file was renamed and the free-tier key's spelling became
+`CHRYSALIS_FREE_TIER_KEY`; it was still absent from the Build step. So enrolment
+over `:8453` worked at every tag (its key was set under whichever spelling that
+release read) while the free route was silently dead — and that contrast is what
+kept the defect invisible. Both are consequences of a build step whose `env:` is
+not tied to what `build.rs` consumes; §74 now ties them together, by reading each
+name from `build.rs`'s own `rerun-if-env-changed` list.
+
+**The correction that matters most, and it is about evidence.** The report's
+*conclusion* — unkeyed builds cannot form the maintenance tunnel — is correct:
+`maintenance_tunnel_available()` is `option_env!("CHRYSALIS_FREE_TIER_KEY")`, which
+`rustc` resolves at compile time, so the capability genuinely is absent without
+it (verified on a minimal `option_env!` binary: `false` unkeyed, `true` keyed).
+But the report's *detection method* — scanning the artifact for `NOT COMPILED IN`
+— **does not discriminate** (explained under "The function is fine" below). So the
+artifact evidence in the report was not the proof it was presented as. The defect
+is real; that evidence did not establish it. (This entry originally repeated the
+same false claim; corrected in the same session it was written.)
+
+**What actually broke.** `client/src-tauri/build.rs` has read
+`CHRYSALIS_FREE_TIER_KEY` correctly since 2026-11-19 and stamps both the value and
+its `_PRESENT` companion. The defect was upstream of it: the workflow's **Build**
+step — the only step whose `env:` reaches the compiler — named
+`CHRYSALIS_ACTIVATION_TUNNEL_KEY` and `CHRYSALIS_ACTIVATION_TUNNEL_ADDR` and not
+`CHRYSALIS_FREE_TIER_KEY`. The **verify** job *did* set it, in its own `env:`
+block, and its guard answered "present" and passed.
+
+**The rule.** *A guard watching a value that is not the value being consumed cannot
+fail.* `verify` and `build` are separate jobs; a check in one proves the secret
+exists, never that it reached the compiler. Two independent outputs now assert the
+artifact instead:
+
+- **CI**, post-build: `Verify the compiled artifact carries the free-tier key`
+  greps the produced binary for **the secret value itself**, which `build.rs`
+  compiles in via `rustc-env`. That is the only sound signal: the secret bytes are
+  present in a keyed artifact and absent in an unkeyed one (measured both ways,
+  including the typo case where the two steps reference different values). The
+  value is never echoed — only the verdict is printed, via `grep -q -F`.
+  Three details were got wrong on the first attempt and are worth keeping:
+  it reads the **triple-qualified** path (`target/<triple>/<profile>/chrysalis…`),
+  not `find target`, because `Swatinem/rust-cache` restores `target/` and a stale
+  binary from another profile would fail a tag over an artifact this build did not
+  produce; it keys `.exe` off the **triple**, not `matrix.os`, whose value is
+  `windows-2022` and would never match a `windows-latest` comparison (that version
+  would have failed every Windows tag); and it searches the profile the build
+  actually used **first**, so a stale `release/` cannot answer for a branch build
+  that wrote `fast-release/`. All eight cases (tag/branch × linux/windows ×
+  present/wrong/absent) were exercised against staged layouts.
+- **`check-consistency.sh` §74**: every env var `build.rs` declares via
+  `cargo:rerun-if-env-changed` must appear in the Build step's `env:` block. The
+  list is derived from `build.rs`, not maintained by hand. Shown failing against
+  the pre-fix workflow before being kept.
+
+**The function is fine; what cannot work is reading it from the artifact.**
+**The function is fine; what cannot work is reading it from the artifact.**
+`build_stamp()` does its job at the startup log — it reports what this run sees,
+and its `INCONSISTENT BUILD` arm catches a stale cache that a plain
+available/absent check could not. But because it is a runtime `if`, grepping a
+shipped binary for its strings tells you nothing about that binary's capability.
+That is the trap the report fell into and that a future reader might repeat.
+
+**A third defect this exposed, left open — and it is user-visible.** Owned as
+**`LE-209`** in `docs/operate/LOOSE-ENDS.md`; the full reproduction is there.
+`ChrysalisStatus.bootstrapping` is `prefer_maintenance() && maintenance_tunnel_available()`.
+`prefer_maintenance()` is set by `note_transport_failure(true)`, reached from
+`note_failure_and_decide_retry` on **any** `reqwest::Error` with no HTTP status — a
+timeout, a DNS failure, a reset, not only a filtered network — and it is never
+cleared outside tests. Because `phaseFromStatus` checks `bootstrapping` before the
+connected/ready split, and `pages/connection.tsx` derives its label, status text
+and accent from `phase === 'connected'`, the screen reads **"Not connected"** with
+a grey dot for the rest of the session even after the plan tunnel comes up. Not
+fixed here: it needs a decision about when the preference should expire — the
+flag's process-lifetime is deliberate for the *routing* rule, which is a different
+question from what the screen should *draw*. Pinned by
+`a stuck bootstrap flag hides a ready plan tunnel from the phase` in
+`phase.test.ts`, so it cannot change unnoticed. Callers that want "is the tunnel
+carrying packets" must read `status.ready`, not the phase.
+
+**Also corrected.** `MAINTENANCE-TUNNEL.md` §6 named the Actions secret
+`CHRYSALIS_FREE_TIER_KEY` (it is `LOCUS_FREE_TIER_KEY`) and asserted "a tagged
+build fails without it" — true of the secret check, false of the artifact, and the
+second half is what the report was written about. The `bootstrapping` field's
+description in both `cmd/chrysalis.rs` and `phase.ts` claimed a *warm engine*;
+the code is preference-and-capability, deliberately, and the docs now say so.
+
+**Not verified.** The rebuilt Windows binaries were not produced here (no signing
+key, no host). The fix is structural — the key is now in the step the compiler
+reads, and the CI grep is observed to fail on an unkeyed artifact and pass on a
+keyed one — but the next tagged binary should be re-checked by grepping it for the
+secret value, not for a literal.
+
+---
+
 ## THE FREE TUNNEL WAS REPORTED AS FAILED WHEN IT WAS NEVER TRIED (2026-12-01)
 
 **The report.** A device on a filtered network said the direct route was reset

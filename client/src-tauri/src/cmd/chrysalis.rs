@@ -183,10 +183,24 @@ pub struct ChrysalisStatus {
 
     /// Whether the maintenance tunnel is carrying this device's hub traffic.
     ///
-    /// True when the session has decided to prefer the free-tier relay AND one is
-    /// warm — i.e. the state in which hub calls go through it. Reported so the
-    /// screen can say "getting ready" rather than "not connected" during the one
-    /// window where the app is genuinely working but the plan tunnel is not up.
+    /// True when the session has decided to prefer the free-tier relay AND this
+    /// build can form one (the key is compiled in). This is a statement about
+    /// what the session has DECIDED and what the binary is CAPABLE of — **not**
+    /// about whether an engine is running right now. The "warm engine" half was
+    /// removed deliberately (see the note on the assignment below): on a cold
+    /// launch the engine starts on demand, and a flag that waited for it hid the
+    /// explanation during precisely the seconds a student needed it.
+    ///
+    /// The consequence, stated so no reader has to rediscover it: once set, this
+    /// stays true for the rest of the session — including after the plan tunnel
+    /// is proven and the relay is stopped. `phaseFromStatus` therefore checks it
+    /// before the connected/ready split, and a connected device still reads as
+    /// `bootstrapping`. The field is a route-and-capability fact, not a liveness
+    /// fact — but the SCREEN renders it as status, and the cost of that is a known
+    /// open defect, `LE-209` in `docs/operate/LOOSE-ENDS.md`: a device that
+    /// switched to the relay shows "Not connected" for the rest of the session
+    /// even when its plan tunnel is ready. Reported rather than papered over here
+    /// because the fix belongs in the UI, not in this projection.
     pub bootstrapping: bool,
 
     /// The subscription state, already parsed — see [`SubscriptionStatus`].

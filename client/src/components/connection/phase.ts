@@ -65,15 +65,36 @@ export type ConnectionPhase =
   /** Read, and this device holds no entitlement. The activation prompt applies. */
   | 'unactivated'
   /**
-   * Activated, and the app is reaching the hub through the maintenance tunnel
-   * because nothing answered directly.
+   * Activated, and the app has decided to reach the hub through the maintenance
+   * tunnel because nothing answered directly.
    *
    * Placed here, immediately after `unactivated`, on purpose: this state exists
    * for the network in which direct does not work, and it is the state a device
    * shows while enrolling. It is NOT `disconnected` (a route exists and works) and
    * NOT `connecting` (that is the plan tunnel being dialled, and this precedes
-   * it). Only reported when the backend says a relay is actually carrying the
-   * call — `bootstrapping` requires both the preference and a warm engine.
+   * it). The backend reports it when `prefer_maintenance() &&
+   * maintenance_tunnel_available()` — a session decision plus a compiled-in
+   * capability, NOT a warm engine.
+   *
+   * `prefer_maintenance()` is set after a direct hub call produced **no HTTP
+   * status at all** (`note_transport_failure(true)`). That is not limited to a
+   * censored network: a timeout, a DNS failure or a reset all arrive with no
+   * status, so a single transient blip sets it.
+   *
+   * Do not "fix" this into requiring a running engine. That was tried: gating it
+   * on `maintenance_proxy().is_some()` hid the caption during the seconds the
+   * engine spends starting on demand, which is exactly the window a student needs
+   * it in (`cmd/chrysalis.rs`, the `bootstrapping` field).
+   *
+   * The flag is process-wide and set for the life of the session once true, so it
+   * is checked BEFORE the connected/ready split: a device that has switched to the
+   * backup route reports `bootstrapping` even after the plan tunnel comes up. This
+   * ordering carries a **known open defect, `LE-209`** (`docs/operate/LOOSE-ENDS.md`):
+   * because `pages/connection.tsx` derives its label from `phase === 'connected'`,
+   * such a device shows "Not connected" for the rest of the session even with a
+   * ready tunnel. It is left as-is because the fix belongs in the UI decision, not
+   * here. A reader who wants "is the tunnel carrying packets" must read
+   * `status.ready`, not this phase.
    */
   | 'bootstrapping'
   | 'disconnected'
