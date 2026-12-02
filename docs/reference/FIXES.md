@@ -71,9 +71,17 @@ substitution — was dead and nothing on screen or in a log said so.
 > `.len()` of each into its log line — a genuine runtime use, so a second, independent
 > reason the string survives, and a length of `0` in the startup line names the
 > defect outright should it ever recur. Values are still never rendered (length
-> only). **Unverified until a tagged `x86_64-darwin` build passes the artifact
-> check**; if it does not, the remaining lever is dropping Intel — see the note
-> below, do NOT weaken the check (`AGENTS.md` rule 3).
+> only).
+>
+> **VERIFIED IN A SHIPPED ARTIFACT (2026-12-02).** Tag run `46915909146` passed
+> `Build (macos-intel)` — its `DIAGNOSTIC` line read `free-tier-matches=1
+> activation-matches=1 'NOT COMPILED IN'=0` — and the **published**
+> `chrysalis-darwin-amd64` downloaded from the v3.6.3 GitHub Release contains
+> **both** key values (v3.6.2's Intel binary contained neither). The fix is real
+> on the target, not just locally. The temporary diagnostic step was then removed
+> from `client.yml`; the artifact check stays, and is now also the only guard
+> against a future arch-specific codegen regression that strips a compiled-in
+> secret.
 
 **Scope, measured from the tag objects (2026-12-02).** The free-tier key entered
 `build.rs` in `771ea51`, first shipped in the `v3.4.0` tag. For **every** tag from

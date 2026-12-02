@@ -1538,49 +1538,26 @@ jobs:
             pnpm exec tauri build --target ${{ matrix.triple }} -- --profile fast-release
           fi
 
-      # ── DIAGNOSTIC (temporary): what the built artifacts actually contain ──
+      # ── A NOTE ON WHY THIS CHECK ALSO GUARDS A COMPILER MISCOMPILE ──
       #
-      # Added 2026-12-02 to settle why Build (macos-intel) fails the free-tier
-      # check while Build (macos-arm) — same commit, same `env:`, same secret —
-      # passes. Prints only VERDICTS and LENGTHS, never a key value. Also reports
-      # whether the ACTIVATION key (same build.rs pattern) is present, which
-      # separates "the whole rustc-env mechanism failed" from "only the free-tier
-      # string was dropped". Remove once the cause is known.
-      - name: DIAGNOSTIC what the artifacts contain
-        shell: bash
-        env:
-          CHRYSALIS_FREE_TIER_KEY: ${{ secrets.LOCUS_FREE_TIER_KEY }}
-          CHRYSALIS_ACTIVATION_TUNNEL_KEY: ${{ secrets.LOCUS_ACTIVATION_TUNNEL_KEY }}
-        run: |
-          set -uo pipefail
-          echo "triple=${{ matrix.triple }} runner=${{ runner.os }}/${{ runner.arch }}"
-          echo "free-tier key length=${#CHRYSALIS_FREE_TIER_KEY}  activation key length=${#CHRYSALIS_ACTIVATION_TUNNEL_KEY}"
-          for prof in release fast-release; do
-            for b in "target/${{ matrix.triple }}/$prof/chrysalis" "target/${{ matrix.triple }}/$prof/chrysalis.exe"; do
-              [ -f "$b" ] || continue
-              size=$(wc -c <"$b" | tr -d ' ')
-              ft=$(grep -a -c -F -- "$CHRYSALIS_FREE_TIER_KEY" "$b" 2>/dev/null || echo 0)
-              at=$(grep -a -c -F -- "$CHRYSALIS_ACTIVATION_TUNNEL_KEY" "$b" 2>/dev/null || echo 0)
-              present_on=$(grep -a -c -F 'NOT COMPILED IN' "$b" 2>/dev/null || echo 0)
-              echo "  $b size=$size  free-tier-matches=$ft  activation-matches=$at  'NOT COMPILED IN'=$present_on"
-            done
-          done
-          echo "tarballs or .app present:"
-          ls -la "target/${{ matrix.triple }}/${{ github.ref_type == 'tag' && 'release' || 'fast-release' }}/" 2>/dev/null | grep -iE 'chrysalis|\.app' | head
-
-          # What did BUILD.RS actually emit? Its stdout is saved under
-          # target/<triple>/<profile>/build/chrysalis/*/output. If the key is
-          # absent there, build.rs did not see the env (a cargo/tauri problem);
-          # if it IS there but the binary lacks it, rustc dropped it (codegen).
-          # This separates the two and is the whole point of the diagnostic.
-          echo "build.rs output files and what they declared:"
-          for f in target/${{ matrix.triple }}/release/build/chrysalis-*/output target/${{ matrix.triple }}/release/build/chrysalis/*/run/stdout target/${{ matrix.triple }}/release/build/chrysalis/*/output; do
-            [ -f "$f" ] || continue
-            echo "  --- $f ---"
-            grep -aE 'CHRYSALIS_FREE_TIER_KEY|CHRYSALIS_ACTIVATION_TUNNEL_KEY' "$f" 2>/dev/null \
-              | sed -E 's/(=)([A-Za-z0-9+\/=]{6,})$/\1<redacted len-not-shown>/' | head
-            echo "  (lines above: PRESENT=1/0 or a redacted value; empty means build.rs did not emit that key)"
-          done
+      # Added 2026-12-02 while cutting 3.6.3, then reduced to this note. The
+      # free-tier check below failed on Build (macos-intel) for FOUR tagged
+      # runs while linux/windows/macos-arm passed. A temporary diagnostic step
+      # (since removed) established the cause: `build.rs` emitted both keys as
+      # `cargo:rustc-env` correctly — its saved `output` declared
+      # `…_PRESENT=1` with the values inline — but the linked x86_64 Mach-O
+      # contained NEITHER value. rustc/thin-LTO dropped the `option_env!`
+      # strings on that target (their only uses were `is_empty()` and an
+      # elidable `to_owned()`) while keeping the `env!` `_PRESENT` constants, so
+      # the build self-reported "available" with the bytes gone. That means
+      # every macOS Intel build before 3.6.3 had no activation tunnel either.
+      # Fixed in `activation_tunnel.rs` by a `#[used] static COMPILED_IN_KEYS`
+      # plus a real runtime read of each key's length in `build_stamp()`; 3.6.3
+      # is the first Intel artifact to contain both keys (verified by
+      # downloading `chrysalis-darwin-amd64` from the release and grepping). So
+      # this check does not only catch a missing env — it is the ONLY thing that
+      # would catch a future arch-specific codegen regression that silently
+      # strips a compiled-in secret. Keep it.
 
       # ── The artifact check, which is the only guard that can actually fail ──
       #
