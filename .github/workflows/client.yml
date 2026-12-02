@@ -1505,26 +1505,33 @@ jobs:
           set -euo pipefail
 
           if [ "${{ github.ref_type }}" = "tag" ]; then
-            # ── GUARANTEE build.rs RERUNS ON A RELEASE ──
+            # ── A RELEASE MUST NOT TRUST A CACHED BUILD-SCRIPT OUTPUT ──
             #
-            # The keys below are compiled in by `build.rs` as `cargo:rustc-env`,
-            # re-run only when cargo's recorded fingerprint of
-            # `cargo:rerun-if-env-changed=<NAME>` says the value changed. A
-            # `Swatinem/rust-cache`-restored `target/` can make that decision
-            # WRONG: on the v3.6.3 tag run (46873916043) `Build (macos-intel)`
-            # restored a cache, recompiled the crate, and still produced a binary
-            # WITHOUT the free-tier key — while `Build (macos-arm)` restored a
-            # cache, did NOT recompile, and had the key. Nondeterministic across
-            # identical inputs, so the fingerprint, not the build, decided it.
+            # The keys above are compiled in by `build.rs` as `cargo:rustc-env`,
+            # re-run only when cargo decides a declared input changed. A
+            # `Swatinem/rust-cache`-restored `target/` carries the build-script
+            # output AND its fingerprint from an EARLIER run. On the v3.6.3 tag
+            # runs (46873916043, 46881902924) `Build (macos-intel)` restored such
+            # a cache and produced a binary WITHOUT the free-tier key, while
+            # `Build (macos-arm)` — same commit, same `env:`, same secret — passed.
+            # `touch src-tauri/build.rs` was tried first and did NOT fix it: the
+            # build-script unit is keyed on more than the source mtime, so a
+            # restored fingerprint survived the touch and the crate recompiled
+            # against a stale `_PRESENT=0`.
             #
-            # `touch build.rs` changes a cargo `rerun-if-changed` input (a build
-            # script always reruns when its own source changes), forcing the
-            # build-script unit to execute against THIS build's environment. It
-            # costs one build-script recompile per platform and removes the only
-            # way a stale cache can ship a keyless release. A branch build keeps
-            # the cache's speed; only a tag pays this.
-            echo "Tag build — using the release profile; forcing build.rs to rerun."
-            touch src-tauri/build.rs
+            # `cargo clean -p chrysalis` REMOVES the app crate's build-script
+            # output, fingerprint and objects — the whole unit whose staleness is
+            # the hazard — so `build.rs` runs fresh against THIS build's
+            # environment. It is cheap: every dependency (~1300 crates) is left in
+            # the cache; only the `chrysalis` package — which owns `build.rs` and
+            # both the `chrysalis` and `app_lib` targets — rebuilds. (`app_lib` is
+            # a TARGET name inside that package, not a package: `-p app_lib` fails
+            # with "did not match any packages".) The artifact check below is the
+            # proof this worked (it greps the binary for the value), so this step
+            # does not have to be trusted on faith. A branch build keeps the
+            # cache's speed; only a tag pays this.
+            echo "Tag build — release profile; discarding cached app-crate build output so build.rs reruns."
+            cargo clean -p chrysalis
             pnpm exec tauri build --target ${{ matrix.triple }}
           else
             echo "Branch build — using fast-release (preview installers only)."
