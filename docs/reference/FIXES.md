@@ -51,16 +51,29 @@ substitution — was dead and nothing on screen or in a log said so.
 > defect the report did not name, which the new free-tier check is the first thing
 > to catch (it fails on exactly this).
 >
-> **Status: OPEN, root cause not yet proven.** The leading candidate is `tauri
-> build` losing the step environment on the intel target path; the alternative is
-> thin-LTO dropping the `option_env!` string on x64 (ruled out locally on
-> `x86_64-unknown-linux-gnu`, which keeps it, but that is not Mach-O). Settling it
-> needs the diagnostic step now in `client.yml`
-> (`DIAGNOSTIC what the artifacts contain`) to report whether **`build.rs` emitted
-> the key** — read it before changing code again. **The release cannot publish
-> until this is fixed or Intel is consciously dropped**, because the artifact check
-> correctly refuses to ship a keyless binary. Do NOT weaken the check to get it
-> out: that reintroduces the very silence this entry is about (`AGENTS.md` rule 3).
+> **Status: ROOT CAUSE FOUND AND FIXED, fix pending verification on a tagged
+> x86_64-darwin run.** The `DIAGNOSTIC` step in `client.yml` answered it on the
+> fourth tagged try (run `46903407574`): **`build.rs` emitted both keys correctly**
+> — its saved `output` declared `CHRYSALIS_ACTIVATION_TUNNEL_KEY_PRESENT=1` and
+> `CHRYSALIS_FREE_TIER_KEY_PRESENT=1` with the values inline — **but the linked
+> `target/x86_64-apple-darwin/release/chrysalis` contained neither value**
+> (`free-tier-matches=0`, `activation-matches=0`). So it is **not** the env, **not**
+> the cache, and **not** `tauri build`: **rustc/thin-LTO drops the `option_env!`
+> string on x86_64 Mach-O.** The value's only uses were `.filter(|k| !k.is_empty())`
+> and a `to_owned()` on a path LTO can elide, while the `_PRESENT` constants
+> (`env!`, rendered by `build_stamp`) stayed — so the build self-reported "available"
+> with the bytes gone. This is why every Intel build lacked *both* tunnels.
+>
+> **The fix (`activation_tunnel.rs`).** A `#[used] static COMPILED_IN_KEYS: [&str; 2]`
+> holding both `option_env!` values pins the data past the optimizer (verified
+> locally: the symbol `…activation_tunnel16COMPILED_IN_KEYS` is present in the
+> release binary, `nm` data section), **and** `build_stamp()` now reads
+> `.len()` of each into its log line — a genuine runtime use, so a second, independent
+> reason the string survives, and a length of `0` in the startup line names the
+> defect outright should it ever recur. Values are still never rendered (length
+> only). **Unverified until a tagged `x86_64-darwin` build passes the artifact
+> check**; if it does not, the remaining lever is dropping Intel — see the note
+> below, do NOT weaken the check (`AGENTS.md` rule 3).
 
 **Scope, measured from the tag objects (2026-12-02).** The free-tier key entered
 `build.rs` in `771ea51`, first shipped in the `v3.4.0` tag. For **every** tag from

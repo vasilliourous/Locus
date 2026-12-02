@@ -191,6 +191,41 @@ pub fn maintenance_tunnel_available() -> bool {
 /// the one condition where the source and the build script disagree.
 const FREE_TIER_KEY_PRESENT: &str = env!("CHRYSALIS_FREE_TIER_KEY_PRESENT");
 
+/// Force the compiled-in key VALUES into the binary on every target.
+///
+/// WHY THIS EXISTS, and it is not decoration. `build.rs` emits each key as a
+/// `cargo:rustc-env`, and the value reaches the source through `option_env!`.
+/// That is a bare `&'static str` whose only uses are `.filter(|k| !k.is_empty())`
+/// and `to_owned()` on a path thin-LTO can prove is not taken on a given target,
+/// so on **`x86_64-apple-darwin` rustc drops the value** while keeping the
+/// `_PRESENT` constants (`env!`, which is in `build_stamp()` and always
+/// referenced). Measured on the v3.6.3 tag run (`46903407574`): `build.rs`'s saved
+/// output declared `CHRYSALIS_FREE_TIER_KEY_PRESENT=1` AND
+/// `CHRYSALIS_ACTIVATION_TUNNEL_KEY_PRESENT=1` with the values inline, yet the
+/// linked `target/x86_64-apple-darwin/release/chrysalis` contained **neither**
+/// value (`free-tier-matches=0`, `activation-matches=0`). The `darwin-arm64` M-O
+/// built from the same commit kept the activation value. So every macOS Intel
+/// build ever shipped could not form **either** tunnel — a silent, platform-only
+/// miscompile, not a build-system or env defect.
+///
+/// A `#[used]` static is the portable way to pin data the optimizer would
+/// otherwise elide: the symbol is emitted with `used` linkage, so it survives into
+/// the object and the link even when no Rust code path reads it. The values are
+/// still never rendered — `build_stamp()` reports `_PRESENT` only — so this does
+/// not widen what a shipped artifact exposes beyond what already ships in the
+/// binary on every OTHER platform.
+#[used]
+static COMPILED_IN_KEYS: [&str; 2] = [
+    match option_env!("CHRYSALIS_ACTIVATION_TUNNEL_KEY") {
+        Some(key) => key,
+        None => "",
+    },
+    match option_env!("CHRYSALIS_FREE_TIER_KEY") {
+        Some(key) => key,
+        None => "",
+    },
+];
+
 /// One line describing this build's bootstrap capability, for the support log.
 ///
 /// The key is never rendered — only whether one was compiled in, and whether the
@@ -223,10 +258,20 @@ pub fn build_stamp() -> String {
         "INCONSISTENT BUILD — rebuild before shipping it"
     };
     if key_in_build == build_script_says {
+        // The `COMPILED_IN_KEYS` lengths are READ here on purpose — see that
+        // static. Reporting the length (never the value) is a genuine runtime use
+        // of the compiled-in strings, which is what keeps rustc/LTO from dropping
+        // them on `x86_64-apple-darwin` where a bare `option_env!` used only for
+        // `is_some_and` is elided. A length of 0 means the string was not in this
+        // binary, which is exactly the intel failure — now visible in the log line
+        // rather than as "the tunnel never triggers".
         format!(
-            "activation tunnel: {}, maintenance tunnel: {}, listener port {} → filter port {}",
+            "activation tunnel: {} (key {}-bytes), maintenance tunnel: {} (key {}-bytes), \
+             listener port {} → filter port {}",
             if key_in_build { "available" } else { "NOT COMPILED IN" },
+            COMPILED_IN_KEYS[0].len(),
             maintenance,
+            COMPILED_IN_KEYS[1].len(),
             TUNNEL_PORT,
             FILTER_PORT
         )
